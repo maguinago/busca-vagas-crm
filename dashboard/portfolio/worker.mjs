@@ -110,6 +110,10 @@ export default {
         return reply(503, 'Demo data is unavailable.')
       }
     }
+    if (trustedOrigin && url.pathname === '/' && ['GET', 'HEAD'].includes(request.method)) {
+      const destination = url.searchParams.get('workspace') === 'private' ? '/login' : '/demo'
+      return redirect('https://labuta.pages.dev' + destination)
+    }
     if (url.pathname === '/' && request.method === 'GET') {
       const workspace = url.searchParams.get('workspace')
       const wantsPrivate = workspace === 'private'
