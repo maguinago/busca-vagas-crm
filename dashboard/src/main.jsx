@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import {
   Archive, ArchiveRestore, ArrowUpRight, BriefcaseBusiness, CalendarDays, Check,
   ChevronRight, ClipboardList, Clock3, ExternalLink, FileText, History, Inbox,
-  ListFilter, LogOut, Mail, Plus, RefreshCw, Search, ShieldCheck, Star,
+  Link2, ListFilter, LogOut, Mail, Plus, RefreshCw, Search, ShieldCheck, Star,
 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -341,6 +341,29 @@ function App() {
 
   useEffect(() => { reload() }, [])
 
+  useEffect(() => {
+    if (!shared || !demo) return
+    const params = new URLSearchParams(location.search)
+    const link = params.get('utm_content')
+    if (params.get('utm_campaign') !== 'labuta-portfolio' || !/^[0-9a-f-]{36}$/.test(link || '')) return
+    let started = false
+    const record = async () => {
+      if (started || document.visibilityState !== 'visible') return
+      started = true
+      try {
+        const key = 'labuta-share:' + link
+        if (sessionStorage.getItem(key)) return
+        const response = await fetch('/api/share-visit?id=' + encodeURIComponent(link), { method: 'POST' })
+        if (response.ok) sessionStorage.setItem(key, '1')
+      } catch {
+        // Attribution is optional for visitors.
+      }
+    }
+    document.addEventListener('visibilitychange', record)
+    record()
+    return () => document.removeEventListener('visibilitychange', record)
+  }, [])
+
   const visible = useMemo(() => (jobs || []).filter(job => {
     if (job.archived !== (filter === 'Archive')) return false
     if (filter === 'Starred' && !job.starred) return false
@@ -388,6 +411,9 @@ function App() {
           </form>}
           {shared && !demo && <Button asChild variant="ghost" size="icon">
             <a href="/settings/gmail" aria-label={t('Gmail settings')} title={t('Gmail settings')}><Mail size={17} /></a>
+          </Button>}
+          {shared && !demo && <Button asChild variant="ghost" size="icon">
+            <a href="/settings/share-links" aria-label={t('Share links')} title={t('Share links')}><Link2 size={17} /></a>
           </Button>}
           <select className="language-select" aria-label={t('Language')} value={language} onChange={event => {
             localStorage.setItem(languageKey, event.target.value)

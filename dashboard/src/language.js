@@ -92,6 +92,7 @@ const portuguese = {
   "Owner sign-in": "Entrar",
   "Sign in": "Entrar",
   "Gmail settings": "Configurações do Gmail",
+  "Share links": "Links compartilháveis",
   "Refresh applications": "Atualizar candidaturas",
   "Application tracker": "Painel de candidaturas",
   "Explore sample applications, documents, and recruiter updates. Changes stay in this browser.": "Explore candidaturas, documentos e atualizações de exemplo. As alterações ficam neste navegador.",

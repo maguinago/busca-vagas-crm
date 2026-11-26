@@ -3,6 +3,7 @@ import { googleClientId, googleEmail } from './google.mjs';
 import { adaptCarolineRequest } from '../../../dashboard/src/caroline.js';
 import { cloudEnabled, cloudRequest } from './supabase.mjs';
 import { gmailPage } from './gmail.mjs';
+import { recordShareVisit, sharePage } from './share.mjs';
 import { localeFor, languageCookie, cookieValue } from './locale.mjs';
 
 const readPaths = new Set(['/', '/interface.js', '/api/candidaturas', '/documento']);
@@ -149,6 +150,7 @@ export default {
       });
     }
     const account = signedInAccount(request, env);
+    if (url.pathname === '/api/share-visit') return recordShareVisit(request, env, account);
     if (request.method === 'GET' && url.pathname === '/entrar') return message(308, null, { Location: '/login' + url.search });
     if (request.method === 'GET' && url.pathname === '/login') {
       return account ? message(303, null, { Location: '/' }) : loginPage(request, '', googleId, url.origin);
@@ -170,7 +172,7 @@ export default {
     if (!account && request.method === 'GET' && url.pathname === '/') {
       return message(303, null, { Location: '/login' });
     }
-    if (!account && request.method === 'GET' && (url.pathname === '/settings/gmail' || url.pathname === '/auth/gmail/callback')) {
+    if (!account && request.method === 'GET' && ['/settings/gmail', '/settings/share-links', '/auth/gmail/callback'].includes(url.pathname)) {
       return message(303, null, { Location: '/login' });
     }
     if (!account) {
@@ -182,6 +184,7 @@ export default {
     if (url.pathname === '/settings/gmail' || url.pathname === '/auth/gmail/callback') {
       return gmailPage(request, env, account, cookieValue(request, cookieName));
     }
+    if (url.pathname === '/settings/share-links') return sharePage(request, env, account);
     if (env.ASSETS && request.method === 'GET' && url.pathname === '/') {
       return serveAssets(request, env);
     }
