@@ -1,0 +1,24 @@
+name = "busca-vagas-crm"
+main = "index.mjs"
+compatibility_date = "2026-11-26"
+workers_dev = true
+preview_urls = false
+compatibility_flags = ["nodejs_compat"]
+
+[assets]
+directory = "../../../dashboard/shared-dist"
+binding = "ASSETS"
+run_worker_first = true
+
+[vars]
+CRM_ORIGIN = "https://busca-vagas-crm.YOUR-SUBDOMAIN.workers.dev"
+CRM_EMAIL = "candidate@example.com"
+CRM_OWNER_EMAIL = "owner@example.com"
+
+[[durable_objects.bindings]]
+name = "CRM_RELAY"
+class_name = "CrmRelay"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["CrmRelay"]

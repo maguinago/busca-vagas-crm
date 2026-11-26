@@ -1,0 +1,58 @@
+name: busca-vagas-crm-web
+
+services:
+  crm:
+    image: busca-vagas-agente
+    entrypoint: [node, /opt/painel/servidor.cjs]
+    user: "1000:1000"
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 64
+    mem_limit: 128m
+    environment:
+      BUSCA_VAGAS_RESULTADOS: /projeto/Resultados
+      BUSCA_VAGAS_CRM_URL: "${BUSCA_VAGAS_CRM_URL:?Configure a origem HTTPS do CRM}"
+      BUSCA_VAGAS_CRM_TOKEN_FILE: /run/secrets/crm_origin_token
+      BUSCA_VAGAS_CRM_SOCKET: /run/crm/painel.sock
+    secrets: [crm_origin_token]
+    volumes:
+      - projeto:/projeto
+      - ../crm:/opt/painel:ro
+      - ../socket:/run/crm
+    network_mode: none
+    restart: unless-stopped
+
+  conector:
+    image: busca-vagas-agente
+    entrypoint: [node, /opt/conector/conectar.mjs]
+    user: "1000:1000"
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 64
+    mem_limit: 128m
+    environment:
+      BUSCA_VAGAS_CRM_URL: "${BUSCA_VAGAS_CRM_URL:?Configure a origem HTTPS do CRM}"
+      BUSCA_VAGAS_CRM_SOCKET: /run/crm/painel.sock
+    secrets: [crm_origin_token]
+    volumes:
+      - ./worker:/opt/conector:ro
+      - ../socket:/run/crm:ro
+    networks: [saida]
+    depends_on: [crm]
+    restart: unless-stopped
+
+networks:
+  saida:
+
+volumes:
+  projeto:
+    external: true
+    name: busca-vagas_projeto
+
+secrets:
+  crm_origin_token:
+    file: "${BUSCA_VAGAS_CRM_TOKEN_FILE:?Informe o arquivo privado com o segredo do Worker}"

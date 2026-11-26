@@ -1,0 +1,11 @@
+Alex Silva
+Fictional candidate · Portfolio sample
+
+Junior Full-Stack Developer
+
+Built a sample customer intake dashboard with React, TypeScript and PostgreSQL.
+Added automated tests for duplicate submissions and inconsistent contact data.
+Documented the API contract and wrote a troubleshooting guide for the demo.
+
+Skills
+React, TypeScript, PostgreSQL, REST APIs, Playwright

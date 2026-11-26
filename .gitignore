@@ -1,0 +1,9 @@
+node_modules/
+dist/
+shared-dist/
+portfolio-dist/
+.wrangler/
+.env*
+.dev.vars*
+**/candidaturas.json
+*.sqlite*

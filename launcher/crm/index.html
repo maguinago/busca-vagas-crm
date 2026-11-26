@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Candidaturas · Busca de Vagas</title>
+<style>
+  :root { font: 15px/1.45 system-ui, sans-serif; color: #132630; background: #f0f4f3; }
+  * { box-sizing: border-box; }
+  body { margin: 0; }
+  header { background: #15353c; color: white; }
+  header div { max-width: 1120px; margin: auto; padding: 16px 24px; font-weight: 650; }
+  main { max-width: 1120px; margin: auto; padding: 26px 22px 44px; }
+  h1 { margin: 0; font-size: clamp(28px, 4vw, 44px); line-height: 1.15; letter-spacing: -.035em; }
+  h2, p { margin: 0; }
+  .titulo { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 0 0 18px; }
+  .grade { display: grid; grid-template-columns: minmax(220px, 1fr) minmax(0, 2fr); gap: 16px; align-items: start; }
+  aside, article { min-width: 0; border: 1px solid #cbd8d4; border-radius: 12px; padding: 16px; background: white; }
+  .filtros, .acoes { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .filtros { margin-bottom: 10px; }
+  button, input, select, textarea { font: inherit; color: inherit; border: 1px solid #b8c9c5; border-radius: 6px; padding: 8px 10px; background: white; }
+  button { cursor: pointer; }
+  button.primario, button[aria-pressed="true"] { background: #155a50; color: white; border-color: #155a50; }
+  button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, a:focus-visible { outline: 3px solid #ea9b31; outline-offset: 2px; }
+  #lista { display: grid; gap: 6px; margin-top: 12px; }
+  .item { text-align: left; border-color: #cbd8d4; }
+  .item strong, .item span { display: block; overflow-wrap: anywhere; }
+  .item span { font-size: 13px; }
+  .muted { color: #4b5d66; }
+  #busca { width: 100%; }
+  form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; margin-top: 14px; }
+  label { display: grid; gap: 4px; min-width: 0; }
+  label.em-linha { display: flex; align-items: center; }
+  .completa { grid-column: 1 / -1; }
+  textarea { min-height: 75px; resize: vertical; }
+  .links { display: flex; flex-wrap: wrap; gap: 13px; margin: 10px 0; }
+  a { color: #126452; }
+  #retorno { min-height: 1.5em; margin-top: 8px; }
+  [hidden] { display: none !important; }
+  @media (max-width: 720px) { .grade { grid-template-columns: 1fr; } main { padding: 18px 12px; } }
+  @media (max-width: 445px) { form { grid-template-columns: 1fr; } }
+</style>
+<header><div>Busca de Vagas</div></header>
+<main>
+  <div class="titulo"><h1>Candidaturas</h1><button class="primario" id="nova" type="button">Nova vaga</button></div>
+  <div class="grade">
+    <aside>
+      <nav class="filtros" aria-label="Filtrar candidaturas">
+        <button type="button" data-filtro="ativas" aria-pressed="true">Ativas</button>
+        <button type="button" data-filtro="destaques" aria-pressed="false">★ Destaques</button>
+        <button type="button" data-filtro="arquivo" aria-pressed="false">Arquivo</button>
+      </nav>
+      <input id="busca" type="search" aria-label="Buscar empresa ou vaga" placeholder="Buscar empresa ou vaga">
+      <div id="lista"></div>
+    </aside>
+    <article>
+      <h2 id="detalhe">Detalhes da vaga</h2>
+      <div class="links" id="links"></div>
+      <form id="vaga" hidden>
+        <label>Empresa<input name="empresa" required maxlength="180"></label>
+        <label>Vaga<input name="vaga" required maxlength="200"></label>
+        <label class="completa">Link do anúncio<input name="link" type="url"></label>
+        <label>Localização<input name="local"></label>
+        <label>Remuneração<input name="remuneracao"></label>
+        <label>Status<select name="status"><option>Encontrada</option><option>Preparada</option><option>Enviada</option><option>Ação necessária</option><option>Entrevista</option><option>Oferta</option><option>Resposta negativa</option><option>Encerrada</option></select></label>
+        <label class="em-linha"><input name="destaque" type="checkbox"> Marcar como destaque</label>
+        <label>Currículo usado<input name="cv" placeholder="Ex. Empresa/Curriculo.pdf"></label>
+        <label>Carta de apresentação<input name="carta" placeholder="Caminho dentro de Resultados"></label>
+        <label class="completa">Informações enviadas<textarea name="informacoes"></textarea></label>
+        <label class="completa">Observações e próximos passos<textarea name="notas"></textarea></label>
+        <div class="acoes completa"><button class="primario" type="submit">Salvar</button><button id="arquivar" type="button" hidden>Arquivar</button></div>
+      </form>
+      <p id="vazio" class="muted">Selecione uma vaga ou crie um novo registro.</p>
+      <p id="retorno" role="status"></p>
+    </article>
+  </div>
+</main>
+<script src="/interface.js" defer></script>
+</html>

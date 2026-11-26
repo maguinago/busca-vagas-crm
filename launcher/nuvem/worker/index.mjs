@@ -1,0 +1,209 @@
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { googleClientId, googleEmail } from './google.mjs';
+import { adaptCarolineRequest } from '../../../dashboard/src/caroline.js';
+
+const readPaths = new Set(['/', '/interface.js', '/api/candidaturas', '/documento']);
+const sessionSeconds = 8 * 60 * 60;
+const cookieName = '__Host-crm_session';
+const ownerDocuments = /^\/api\/applications\/[\w-]+\/documents\/[a-z]+$/;
+const ownerEdits = /^\/api\/applications\/[\w-]+(?:\/events)?$/;
+
+function equal(value, expected) {
+  const left = Buffer.from(value);
+  const right = Buffer.from(expected);
+  return left.length === right.length && timingSafeEqual(left, right);
+}
+
+function message(status, body, headers = {}) {
+  return new Response(body, { status, headers: { 'Cache-Control': 'no-store', ...headers } });
+}
+
+function signature(value, env) {
+  return createHmac('sha256', env.CRM_PASSWORD).update(`crm-session:${env.CRM_ORIGIN}:${value}`).digest('base64url');
+}
+
+function sessionCookie(env, account, sameSite = 'Strict') {
+  const expires = Math.floor(Date.now() / 1000) + sessionSeconds;
+  const value = `${account}.${expires}.${randomBytes(16).toString('base64url')}`;
+  return `${cookieName}=${value}.${signature(value, env)}; Path=/; Max-Age=${sessionSeconds}; Secure; HttpOnly; SameSite=${sameSite}`;
+}
+
+function accountForEmail(email, env) {
+  if (email && email === env.CRM_EMAIL?.toLowerCase()) return 'candidate';
+  if (email && email === env.CRM_OWNER_EMAIL?.toLowerCase()) return 'owner';
+  return null;
+}
+
+function signedInAccount(request, env) {
+  if (!env.CRM_PASSWORD) return null;
+  const cookie = request.headers.get('Cookie')?.split(/;\s*/).find(value => value.startsWith(cookieName + '='));
+  const match = cookie?.slice(cookieName.length + 1).match(/^((candidate|owner)\.(\d{10})\.[A-Za-z0-9_-]{22})\.([A-Za-z0-9_-]{43})$/);
+  return match && Number(match[3]) > Date.now() / 1000 && equal(match[4], signature(match[1], env)) ? match[2] : null;
+}
+
+function loginPage(error = '', clientId = '', origin = '') {
+  const google = clientId ? `<script src="https://accounts.google.com/gsi/client" async></script>
+<div id="g_id_onload" data-client_id="${clientId}" data-login_uri="${origin}/auth/google" data-ux_mode="redirect" data-auto_prompt="false"></div>
+<div class="g_id_signin" data-type="standard" data-text="signin_with" data-locale="pt-BR"></div>` : '';
+  return message(200, `<!doctype html><html lang="pt-BR"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Entrar · Busca de Vagas</title>
+<style>
+  :root{font:16px/1.45 system-ui,sans-serif;background:#f0f4f3;color:#132630;color-scheme:light}
+  body{margin:0;padding:24px;min-height:100vh;min-height:100svh;display:grid;place-items:center;box-sizing:border-box}
+  main{box-sizing:border-box;width:min(100%,400px);padding:28px;background:white;border:1px solid #cbd8d4;border-radius:12px}
+  h1{font-size:1.75rem;margin:0 0 20px}form,label{display:grid;gap:6px}form{gap:14px}
+  input,button{box-sizing:border-box;width:100%;padding:10px;border:1px solid #b8c9c5;border-radius:6px;font:inherit}
+  button{color:white;background:#155a50;border-color:#155a50;cursor:pointer}p{margin:0 0 16px;color:#982a27}.g_id_signin{margin-bottom:18px}
+</style>
+<main><h1>Busca de Vagas</h1>${error ? `<p role="alert">${error}</p>` : ''}${google}
+<form method="post" action="/entrar">
+  <label>E-mail<input name="email" type="email" autocomplete="username" required maxlength="254"></label>
+  <label>Senha do painel<input name="password" type="password" autocomplete="current-password" required maxlength="128"></label>
+  <button type="submit">Entrar</button>
+</form></main></html>`, {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline' https://accounts.google.com/gsi/style; script-src https://accounts.google.com/gsi/client; frame-src https://accounts.google.com/gsi/; connect-src https://accounts.google.com/gsi/; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+    'Referrer-Policy': 'same-origin',
+    'X-Content-Type-Options': 'nosniff',
+  });
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (url.origin !== env.CRM_ORIGIN) return message(404, 'Página indisponível.');
+    const googleId = googleClientId(env);
+    if (url.pathname === '/__bridge' || url.pathname === '/__bridge/owner') {
+      const owner = url.pathname === '/__bridge/owner';
+      const relayToken = owner ? env.CRM_OWNER_RELAY_TOKEN : env.RELAY_TOKEN;
+      const protocols = request.headers.get('Sec-WebSocket-Protocol')?.split(/,\s*/);
+      if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket' || !relayToken ||
+          protocols?.length !== 2 || protocols[0] !== 'crm-relay' || !equal(protocols[1], relayToken)) {
+        return message(403, 'Acesso restrito.');
+      }
+      return env.CRM_RELAY.getByName(owner ? 'owner' : 'zapson').fetch(request);
+    }
+
+    if (url.pathname === '/auth/google' && request.method === 'POST') {
+      if (!googleId || !env.CRM_PASSWORD) return message(404, 'Página indisponível.');
+      let email;
+      try { email = await googleEmail(request, googleId); } catch { /* The password form remains available. */ }
+      const account = accountForEmail(email, env);
+      if (!account) {
+        return loginPage('Não foi possível entrar com esta conta Google.', googleId, url.origin);
+      }
+      return message(303, null, { Location: '/', 'Set-Cookie': sessionCookie(env, account, 'Lax') });
+    }
+    if (url.pathname === '/entrar' && request.method === 'POST') {
+      if (request.headers.get('Origin') !== url.origin) return message(403, 'Origem inválida.');
+      if (!request.headers.get('Content-Type')?.startsWith('application/x-www-form-urlencoded')) return message(415, 'Formato inválido.');
+      const body = await request.text();
+      if (body.length > 4096) return message(413, 'Dados acima do tamanho permitido.');
+      const form = new URLSearchParams(body);
+      const account = accountForEmail(form.get('email')?.trim().toLowerCase(), env);
+      const password = account === 'candidate' ? env.CRM_PASSWORD : account === 'owner' ? env.CRM_OWNER_PASSWORD : null;
+      if (!password || !env.CRM_PASSWORD || !equal(form.get('password') || '', password)) return loginPage('E-mail ou senha incorretos.', googleId, url.origin);
+      return message(303, null, {
+        Location: '/',
+        'Set-Cookie': sessionCookie(env, account),
+      });
+    }
+    const account = signedInAccount(request, env);
+    if (!account) {
+      return request.method === 'GET' && url.pathname === '/' ? loginPage('', googleId, url.origin) : message(401, 'Entre com o e-mail e a senha do painel.');
+    }
+    if (url.pathname === '/auth/logout' && request.method === 'POST' && request.headers.get('Origin') === url.origin) {
+      return message(303, null, { Location: '/', 'Set-Cookie': `${cookieName}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax` });
+    }
+    if (env.ASSETS && request.method === 'GET' && (url.pathname === '/' || url.pathname.startsWith('/assets/'))) {
+      const asset = await env.ASSETS.fetch(request);
+      const headers = new Headers(asset.headers);
+      headers.set('Cache-Control', 'no-store');
+      headers.set('Referrer-Policy', 'same-origin');
+      headers.set('X-Frame-Options', 'DENY');
+      return new Response(asset.body, { status: asset.status, headers });
+    }
+    const owner = account === 'owner';
+    const relay = env.CRM_RELAY.getByName(owner ? 'owner' : 'zapson');
+    const candidateApi = !owner && /^\/api\/applications(?:\/[\w-]+)?$/.test(url.pathname);
+    const read = request.method === 'GET' && (owner
+      ? url.pathname === '/api/applications' || ownerDocuments.test(url.pathname)
+      : candidateApi || readPaths.has(url.pathname));
+    const edit = request.method === 'POST' && (owner ? ownerEdits.test(url.pathname) : candidateApi || url.pathname === '/api/candidaturas');
+    if (!read && !edit) return message(404, 'Página indisponível.');
+    if (edit && request.headers.get('Origin') !== url.origin) return message(403, 'Origem inválida.');
+    if (edit && !/^application\/json(?:;|$)/i.test(request.headers.get('Content-Type') || '')) {
+      return message(415, 'Envie dados JSON.');
+    }
+    const headers = edit ? { 'Content-Type': 'application/json' } : {};
+    const body = edit ? await request.text() : undefined;
+    if (body && Buffer.byteLength(body) > (owner ? 80_000 : 40_000)) return message(413, 'Dados acima do tamanho permitido.');
+    const forwarded = new Request(url.href, { method: request.method, headers, body });
+    if (candidateApi) return adaptCarolineRequest(forwarded, (path, options) => relay.fetch(new Request(new URL(path, url.origin), options)));
+    return relay.fetch(forwarded);
+  },
+};
+
+export class CrmRelay {
+  constructor(state) {
+    this.state = state;
+    this.pending = new Map();
+  }
+
+  async fetch(request) {
+    if (request.headers.get('Upgrade')?.toLowerCase() === 'websocket') {
+      for (const socket of this.state.getWebSockets()) socket.close(1000, 'Replaced');
+      const pair = new WebSocketPair();
+      this.state.acceptWebSocket(pair[1]);
+      return new Response(null, { status: 101, webSocket: pair[0], headers: { 'Sec-WebSocket-Protocol': 'crm-relay' } });
+    }
+
+    const socket = this.state.getWebSockets().find(item => item.readyState === WebSocket.OPEN);
+    if (!socket || this.pending.size >= 10) return message(503, 'O painel está temporariamente indisponível.');
+    const body = request.method === 'POST' ? await request.text() : '';
+    const url = new URL(request.url);
+    const id = crypto.randomUUID();
+    return new Promise(resolve => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        resolve(message(504, 'O painel não respondeu a tempo.'));
+      }, 15_000);
+      this.pending.set(id, { socket, timer, resolve });
+      try {
+        socket.send(JSON.stringify({ id, method: request.method, path: url.pathname + url.search, body }));
+      } catch {
+        clearTimeout(timer);
+        this.pending.delete(id);
+        resolve(message(503, 'O painel está temporariamente indisponível.'));
+      }
+    });
+  }
+
+  webSocketMessage(socket, data) {
+    let reply;
+    try { reply = JSON.parse(data); } catch { return; }
+    const pending = this.pending.get(reply?.id);
+    if (!pending || pending.socket !== socket) return;
+    clearTimeout(pending.timer);
+    this.pending.delete(reply.id);
+    try {
+      const decoded = Buffer.from(reply.body || '', 'base64');
+      pending.resolve(message(reply.status, decoded, reply.headers));
+    } catch {
+      pending.resolve(message(502, 'Resposta inválida do painel.'));
+    }
+  }
+
+  webSocketClose(socket) {
+    for (const [id, pending] of this.pending) {
+      if (pending.socket !== socket) continue;
+      clearTimeout(pending.timer);
+      this.pending.delete(id);
+      pending.resolve(message(503, 'O painel está temporariamente indisponível.'));
+    }
+  }
+
+  webSocketError(socket) {
+    this.webSocketClose(socket);
+  }
+}
