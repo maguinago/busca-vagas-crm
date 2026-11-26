@@ -91,6 +91,7 @@ const portuguese = {
   "Sign out": "Sair",
   "Owner sign-in": "Entrar",
   "Sign in": "Entrar",
+  "Gmail settings": "Configurações do Gmail",
   "Refresh applications": "Atualizar candidaturas",
   "Application tracker": "Painel de candidaturas",
   "Explore sample applications, documents, and recruiter updates. Changes stay in this browser.": "Explore candidaturas, documentos e atualizações de exemplo. As alterações ficam neste navegador.",

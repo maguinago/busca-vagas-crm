@@ -29,7 +29,7 @@ async function responseJson(response) {
   return response.json();
 }
 
-async function client(env, account) {
+export async function client(env, account) {
   const suffix = account === 'owner' ? 'OWNER' : 'CANDIDATE';
   const email = env['CRM_SUPABASE_EMAIL_' + suffix];
   const password = env['CRM_SUPABASE_PASSWORD_' + suffix];

@@ -301,7 +301,8 @@ function FormModal({ modal, job, saving, error, onClose, onSave, caroline }) {
 
 function App() {
   const [language, setLanguage] = useState(() => {
-    const saved = localStorage.getItem(languageKey)
+    const cookieLanguage = /(?:^|;\s*)crm-lang=(en|pt-BR)(?:;|$)/.exec(document.cookie)?.[1]
+    const saved = cookieLanguage || localStorage.getItem(languageKey)
     return ['en', 'pt-BR'].includes(saved) ? saved : 'en'
   })
   const t = text => translate(language, text)
@@ -332,7 +333,6 @@ function App() {
       } else {
         setWorkspace(record.workspace)
         setJobs(record.applications)
-        if (record.workspace === 'caroline' && !localStorage.getItem(languageKey)) setLanguage('pt-BR')
       }
     }
     catch (err) { setError(err.message) }
@@ -382,12 +382,16 @@ function App() {
         <div className="brand"><span className="brand-mark"><BriefcaseBusiness size={20} /></span><span>{t('Job Search')}</span></div>
         <div className="top-actions"><span className="local-label"><ShieldCheck size={15} /> {t(demo ? 'Portfolio demo' : privatePortfolio || shared ? 'Private workspace' : 'Local workspace')}</span>
           {demo ? <Button asChild variant="outline" size="sm" className="account-action">
-            <a href={shared ? '/entrar' : '/private/enter'}>{t(shared ? 'Sign in' : 'Owner sign-in')}</a>
+            <a href={shared ? '/login' : '/private/enter'}>{t(shared ? 'Sign in' : 'Owner sign-in')}</a>
           </Button> : (privatePortfolio || shared) && <form action={shared ? '/auth/logout' : '/private/logout'} method="post">
             <Button type="submit" variant="outline" size="sm" className="account-action"><LogOut aria-hidden="true" />{t('Sign out')}</Button>
           </form>}
+          {shared && !demo && <Button asChild variant="ghost" size="icon">
+            <a href="/settings/gmail" aria-label={t('Gmail settings')} title={t('Gmail settings')}><Mail size={17} /></a>
+          </Button>}
           <select className="language-select" aria-label={t('Language')} value={language} onChange={event => {
             localStorage.setItem(languageKey, event.target.value)
+            if (shared) document.cookie = `crm-lang=${event.target.value}; Path=/; Secure; SameSite=Lax; Max-Age=31536000`
             setLanguage(event.target.value)
           }}>
             <option value="en" lang="en">English</option>

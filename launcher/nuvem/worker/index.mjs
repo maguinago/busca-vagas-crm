@@ -2,6 +2,8 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { googleClientId, googleEmail } from './google.mjs';
 import { adaptCarolineRequest } from '../../../dashboard/src/caroline.js';
 import { cloudEnabled, cloudRequest } from './supabase.mjs';
+import { gmailPage } from './gmail.mjs';
+import { localeFor, languageCookie, cookieValue } from './locale.mjs';
 
 const readPaths = new Set(['/', '/interface.js', '/api/candidaturas', '/documento']);
 const sessionSeconds = 8 * 60 * 60;
@@ -35,7 +37,7 @@ function signature(value, env) {
     .update(`crm-session:${env.CRM_ORIGIN}:${value}`).digest('base64url');
 }
 
-function sessionCookie(env, account, sameSite = 'Strict') {
+function sessionCookie(env, account, sameSite = 'Lax') {
   const expires = Math.floor(Date.now() / 1000) + sessionSeconds;
   const value = `${account}.${expires}.${randomBytes(16).toString('base64url')}`;
   return `${cookieName}=${value}.${signature(value, env)}; Path=/; Max-Age=${sessionSeconds}; Secure; HttpOnly; SameSite=${sameSite}`;
@@ -54,12 +56,18 @@ function signedInAccount(request, env) {
   return match && Number(match[3]) > Date.now() / 1000 && equal(match[4], signature(match[1], env)) ? match[2] : null;
 }
 
-function loginPage(error = '', clientId = '', origin = '') {
+function loginPage(request, failure = '', clientId = '', origin = '') {
+  const lang = localeFor(request);
+  const en = lang === 'en';
+  const copy = en
+    ? { title: 'Sign in', email: 'Email', password: 'CRM password', demo: 'Continue as visitor', google: 'Could not sign in with this Google account.', invalid: 'The email or password is incorrect.' }
+    : { title: 'Entrar', email: 'E-mail', password: 'Senha do painel', demo: 'Continuar como visitante', google: 'Não foi possível entrar com esta conta Google.', invalid: 'E-mail ou senha incorretos.' };
+  const error = copy[failure] || '';
   const google = clientId ? `<script src="https://accounts.google.com/gsi/client" async></script>
 <div id="g_id_onload" data-client_id="${clientId}" data-login_uri="${origin}/auth/google" data-ux_mode="redirect" data-auto_prompt="false"></div>
-<div class="g_id_signin" data-type="standard" data-text="signin_with" data-locale="pt-BR"></div>` : '';
-  return message(200, `<!doctype html><html lang="pt-BR"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>Entrar · Busca de Vagas</title>
+<div class="g_id_signin" data-type="standard" data-text="signin_with" data-locale="${lang}"></div>` : '';
+  return message(200, `<!doctype html><html lang="${lang}"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>${copy.title} · Labuta</title>
 <style>
   :root{font:16px/1.45 system-ui,sans-serif;background:#f0f4f3;color:#132630;color-scheme:light}
   body{margin:0;padding:24px;min-height:100vh;min-height:100svh;display:grid;place-items:center;box-sizing:border-box}
@@ -68,17 +76,20 @@ function loginPage(error = '', clientId = '', origin = '') {
   input,button{box-sizing:border-box;width:100%;padding:10px;border:1px solid #b8c9c5;border-radius:6px;font:inherit}
   button{color:white;background:#155a50;border-color:#155a50;cursor:pointer}p{margin:0 0 16px;color:#982a27}.g_id_signin{margin-bottom:18px}
   .visitor{display:block;margin-top:14px;padding:10px;border:1px solid #b8c9c5;border-radius:6px;text-align:center;color:#155a50;text-decoration:none}
+  nav{display:flex;justify-content:flex-end;gap:14px;margin-bottom:18px;font-size:.875rem}nav a{color:#155a50}
 </style>
-<main><h1>Busca de Vagas</h1>${error ? `<p role="alert">${error}</p>` : ''}${google}
-<form method="post" action="/entrar">
-  <label>E-mail<input name="email" type="email" autocomplete="username" required maxlength="254"></label>
-  <label>Senha do painel<input name="password" type="password" autocomplete="current-password" required maxlength="128"></label>
-  <button type="submit">Entrar</button>
-</form><a class="visitor" href="/demo">Continuar como visitante</a></main></html>`, {
+<main><nav aria-label="${en ? 'Language' : 'Idioma'}"><a href="/login?lang=en" lang="en"${en ? ' aria-current="true"' : ''}>English</a><a href="/login?lang=pt-BR" lang="pt-BR"${en ? '' : ' aria-current="true"'}>Português</a></nav>
+<h1>Labuta</h1>${error ? `<p role="alert">${error}</p>` : ''}${google}
+<form method="post" action="/login">
+  <label>${copy.email}<input name="email" type="email" autocomplete="username" required maxlength="254"></label>
+  <label>${copy.password}<input name="password" type="password" autocomplete="current-password" required maxlength="128"></label>
+  <button type="submit">${copy.title}</button>
+</form><a class="visitor" href="/demo">${copy.demo}</a></main></html>`, {
     'Content-Type': 'text/html; charset=utf-8',
     'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline' https://accounts.google.com/gsi/style; script-src https://accounts.google.com/gsi/client; frame-src https://accounts.google.com/gsi/; connect-src https://accounts.google.com/gsi/; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
     'Referrer-Policy': 'same-origin',
     'X-Content-Type-Options': 'nosniff',
+    'Set-Cookie': languageCookie(lang),
   });
 }
 
@@ -118,11 +129,11 @@ export default {
       try { email = await googleEmail(request, googleId); } catch { /* The password form remains available. */ }
       const account = accountForEmail(email, env);
       if (!account) {
-        return loginPage('Não foi possível entrar com esta conta Google.', googleId, url.origin);
+        return loginPage(request, 'google', googleId, url.origin);
       }
       return message(303, null, { Location: '/', 'Set-Cookie': sessionCookie(env, account, 'Lax') });
     }
-    if (url.pathname === '/entrar' && request.method === 'POST') {
+    if (['/login', '/entrar'].includes(url.pathname) && request.method === 'POST') {
       if (request.headers.get('Origin') !== url.origin) return message(403, 'Origem inválida.');
       if (!request.headers.get('Content-Type')?.startsWith('application/x-www-form-urlencoded')) return message(415, 'Formato inválido.');
       const body = await request.text();
@@ -131,15 +142,16 @@ export default {
       const account = accountForEmail(form.get('email')?.trim().toLowerCase(), env);
       const password = account === 'candidate' ? env.CRM_PASSWORD : account === 'owner' ? env.CRM_OWNER_PASSWORD : null;
       if (!password || (!env.CRM_SESSION_SECRET && !env.CRM_PASSWORD) ||
-          !equal(form.get('password') || '', password)) return loginPage('E-mail ou senha incorretos.', googleId, url.origin);
+          !equal(form.get('password') || '', password)) return loginPage(request, 'invalid', googleId, url.origin);
       return message(303, null, {
         Location: '/',
         'Set-Cookie': sessionCookie(env, account),
       });
     }
     const account = signedInAccount(request, env);
-    if (request.method === 'GET' && url.pathname === '/entrar') {
-      return account ? message(303, null, { Location: '/' }) : loginPage('', googleId, url.origin);
+    if (request.method === 'GET' && url.pathname === '/entrar') return message(308, null, { Location: '/login' + url.search });
+    if (request.method === 'GET' && url.pathname === '/login') {
+      return account ? message(303, null, { Location: '/' }) : loginPage(request, '', googleId, url.origin);
     }
     if (request.method === 'GET' && url.pathname === '/api/demo/applications') {
       if (!env.CRM_SUPABASE_URL || !env.CRM_SUPABASE_KEY) return message(503, 'Demonstração indisponível.');
@@ -156,13 +168,19 @@ export default {
       return serveAssets(request, env, url.pathname === '/demo');
     }
     if (!account && request.method === 'GET' && url.pathname === '/') {
-      return message(303, null, { Location: '/demo' });
+      return message(303, null, { Location: '/login' });
+    }
+    if (!account && request.method === 'GET' && (url.pathname === '/settings/gmail' || url.pathname === '/auth/gmail/callback')) {
+      return message(303, null, { Location: '/login' });
     }
     if (!account) {
       return message(401, 'Entre com o e-mail e a senha do painel.');
     }
     if (url.pathname === '/auth/logout' && request.method === 'POST' && request.headers.get('Origin') === url.origin) {
-      return message(303, null, { Location: '/', 'Set-Cookie': `${cookieName}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax` });
+      return message(303, null, { Location: '/login', 'Set-Cookie': `${cookieName}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax` });
+    }
+    if (url.pathname === '/settings/gmail' || url.pathname === '/auth/gmail/callback') {
+      return gmailPage(request, env, account, cookieValue(request, cookieName));
     }
     if (env.ASSETS && request.method === 'GET' && url.pathname === '/') {
       return serveAssets(request, env);
