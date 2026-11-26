@@ -22,6 +22,14 @@ const copy = {
     send: 'Send this draft', confirm: 'I have reviewed this draft and want to send it now.',
     noResults: 'No matching incoming mail.', reconnect: 'Gmail authorization has expired. Reconnect your mailbox.',
     failure: 'The Gmail request could not be completed.', wrong: 'Choose the Gmail account registered to this workspace.',
+    denied: 'Google did not grant Gmail access. Choose Connect Gmail and approve the requested permission.',
+    state: 'This connection attempt expired or was interrupted. Start again from Gmail settings.',
+    exchange: 'Google could not complete this authorization attempt. Start a new connection from Gmail settings.',
+    client: 'Google rejected Labuta’s Gmail client configuration.',
+    scope: 'Google did not grant the Gmail permission you selected. Reconnect and select that permission in Google.',
+    offline: 'Google did not provide ongoing access. Disconnect Labuta in your Google Account permissions, then reconnect it here.',
+    profile: 'Google authorized the connection, but Labuta could not read the mailbox profile. Check that the Gmail API is enabled in the OAuth project.',
+    save: 'Google authorized the mailbox, but Labuta could not save the connection.',
     saved: 'Draft saved in Gmail.', sent: 'Draft sent.', archived: 'Selected messages labelled and archived.',
     review: 'Review this draft in Gmail', changeMode: 'Disconnect first to change your access level.',
     mailboxMode: 'Connected mailbox', readMode: 'Read only', writeMode: 'Read and write',
@@ -36,6 +44,14 @@ const copy = {
     send: 'Enviar este rascunho', confirm: 'Revisei este rascunho e quero enviá-lo agora.',
     noResults: 'Nenhum e-mail recebido corresponde à busca.', reconnect: 'A autorização expirou. Reconecte seu Gmail.',
     failure: 'Não foi possível concluir a solicitação ao Gmail.', wrong: 'Escolha a conta Gmail cadastrada neste espaço.',
+    denied: 'O Google não concedeu acesso ao Gmail. Reconecte e aprove a permissão solicitada.',
+    state: 'Esta tentativa de conexão expirou ou foi interrompida. Inicie outra nas configurações do Gmail.',
+    exchange: 'O Google não concluiu esta autorização. Inicie outra conexão nas configurações do Gmail.',
+    client: 'O Google rejeitou a configuração OAuth do Gmail do Labuta.',
+    scope: 'O Google não concedeu a permissão escolhida. Reconecte e selecione essa permissão no Google.',
+    offline: 'O Google não concedeu acesso contínuo. Remova o Labuta nas permissões da sua conta Google e conecte novamente.',
+    profile: 'O Google autorizou a conexão, mas o Labuta não conseguiu consultar a conta. Confira se a API do Gmail está ativa no projeto OAuth.',
+    save: 'O Google autorizou a conta, mas o Labuta não conseguiu salvar a conexão.',
     saved: 'Rascunho salvo no Gmail.', sent: 'Rascunho enviado.', archived: 'Mensagens selecionadas marcadas e arquivadas.',
     review: 'Revisar rascunho no Gmail', changeMode: 'Desconecte primeiro para mudar o nível de acesso.',
     mailboxMode: 'Conta conectada', readMode: 'Somente leitura', writeMode: 'Leitura e escrita',
@@ -126,7 +142,15 @@ class GmailError extends Error {}
 
 async function requestJson(url, config, failure = 'failure') {
   const response = await fetch(url, { ...config, signal: AbortSignal.timeout(12_000) });
-  if (!response.ok) throw new GmailError(failure);
+  if (!response.ok) {
+    if (failure === 'exchange') {
+      const rejected = await response.json().catch(() => ({}));
+      if (['invalid_client', 'unauthorized_client', 'redirect_uri_mismatch'].includes(rejected.error)) {
+        throw new GmailError('client');
+      }
+    }
+    throw new GmailError(failure);
+  }
   return response.status === 204 ? null : response.json();
 }
 
@@ -136,9 +160,9 @@ function tokens(env, parameters, failure) {
   }) }, failure);
 }
 
-function gmail(token, path, body) {
+function gmail(token, path, body, failure) {
   const headers = { Authorization: 'Bearer ' + token };
-  if (body === undefined) return requestJson(mailboxApi + path, { headers });
+  if (body === undefined) return requestJson(mailboxApi + path, { headers }, failure);
   return requestJson(mailboxApi + path, {
     method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   });
@@ -152,22 +176,26 @@ async function connection(db) {
 
 async function connect(request, env, db, session, mailbox) {
   const state = readState(request, env, session);
-  const code = new URL(request.url).searchParams.get('code');
-  if (!state || !code) throw new GmailError('failure');
+  const query = new URL(request.url).searchParams;
+  if (!state) throw new GmailError('state');
+  if (query.has('error')) throw new GmailError('denied');
+  const code = query.get('code');
+  if (!code) throw new GmailError('exchange');
   const received = await tokens(env, {
     grant_type: 'authorization_code', code, code_verifier: state.verifier, redirect_uri: env.CRM_ORIGIN + callback,
-  });
+  }, 'exchange');
   const scopes = received.scope?.split(' ') || [];
-  if (!received.refresh_token || !scopes.includes(state.mode === 'write' ? modify : readonly) ||
-      (state.mode === 'read' && scopes.includes(modify))) throw new GmailError('failure');
-  const profile = await gmail(received.access_token, '/profile');
+  if (!scopes.includes(state.mode === 'write' ? modify : readonly) ||
+      (state.mode === 'read' && scopes.includes(modify))) throw new GmailError('scope');
+  if (!received.refresh_token) throw new GmailError('offline');
+  const profile = await gmail(received.access_token, '/profile', undefined, 'profile');
   if (profile.emailAddress?.toLowerCase() !== mailbox) throw new GmailError('wrong');
   const result = await db.request('/rest/v1/crm_gmail_connections?on_conflict=owner_id', {
     method: 'POST', headers: { 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates' },
     body: JSON.stringify({ owner_id: db.owner, mailbox, access_mode: state.mode,
       encrypted_refresh: await seal(env, db.owner, received.refresh_token), updated_at: new Date().toISOString() }),
   });
-  if (!result.ok) throw new GmailError('failure');
+  if (!result.ok) throw new GmailError('save');
   return redirect(settings, stateCookie('', 0));
 }
 
@@ -245,6 +273,9 @@ export async function gmailPage(request, env, account, session) {
     if (url.pathname === callback && request.method === 'GET') return await connect(request, env, db, session, mailbox);
     const saved = await connection(db);
     let notice;
+    const issue = url.searchParams.get('issue');
+    const alert = ['state', 'denied', 'exchange', 'client', 'scope', 'offline', 'profile', 'save', 'wrong', 'failure'].includes(issue)
+      ? `<p role="alert">${t[issue]}</p>` : '';
     let application;
     let matches;
     let draft;
@@ -260,7 +291,7 @@ export async function gmailPage(request, env, account, session) {
     const action = data?.get('action');
     if (!saved) {
       if (['read', 'write'].includes(action) && request.method === 'POST') return begin(env, session, action, mailbox);
-      return render(language, `<p>${t.disconnected}</p>${form('read', '', t.read)}
+      return render(language, `${alert}<p>${t.disconnected}</p>${form('read', '', t.read)}
 <p>${t.writeDetails}</p>${form('write', '', t.write)}`);
     }
     if (action === 'disconnect') {
@@ -303,7 +334,9 @@ export async function gmailPage(request, env, account, session) {
     }
     return render(language, workspaceContents(t, saved, jobs, notice, matches, application, draft));
   } catch (error) {
-    const text = error instanceof GmailError ? t[error.message] || t.failure : t.failure;
+    const reason = error instanceof GmailError && Object.hasOwn(t, error.message) ? error.message : 'failure';
+    if (url.pathname === callback) return redirect(settings + '?issue=' + reason, stateCookie('', 0));
+    const text = t[reason];
     return render(language, `<p role="alert">${text}</p><p><a href="${settings}">${t.title}</a></p>`, 400);
   }
 }
