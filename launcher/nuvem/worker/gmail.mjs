@@ -81,7 +81,7 @@ li{margin:7px 0}small{display:block}h1{margin-bottom:12px}</style>
 <main><a href="/">${t.back}</a><h1>${t.title}</h1>${contents}</main></html>`, { status, headers: {
     'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'same-origin',
     'X-Content-Type-Options': 'nosniff',
-    'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+    'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://accounts.google.com; frame-ancestors 'none'; base-uri 'none'",
   } });
 }
 
