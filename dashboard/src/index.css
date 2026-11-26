@@ -67,10 +67,7 @@
 .brand { min-width: 0; line-height: 1.15; }
 .brand-mark { flex-shrink: 0; }
 .brand { gap: .7rem; font-size: 1.125rem; font-weight: 680; letter-spacing: -.03em; }
-.brand-mark {
-  display: grid; place-items: center; width: 34px; height: 34px; border-radius: 9px;
-  color: #fff; background: #4a64c5;
-}
+.brand-mark { display: block; width: 30px; height: 30px; }
 .top-actions { gap: .6rem; }
 .top-actions button:hover { background: #283858; color: white; }
 .top-actions .account-action { border-color: #647392; background: transparent; color: #fff; }
@@ -151,7 +148,7 @@
 .detail-tabs { gap: 0; }
 .detail-tabs .tab-nav {
   display: flex; justify-content: flex-start; width: 100%; border-radius: 0; border: solid var(--border); border-width: 1px 0;
-  background: #fafbfe; padding: 0 1.55rem; height: auto; gap: .9rem;
+  background: #fafbfe; padding: 0 1.55rem; height: auto; gap: .9rem; overflow-x: auto;
 }
 .tab-nav [data-slot="tabs-trigger"] { flex: none; padding: .72rem .28rem; height: auto; border: 0; border-radius: 0; font-size: .9rem; color: #53617a; }
 .tab-nav [data-state="active"] { background: transparent; border-bottom: 2px solid #4a64c6; color: #274699; box-shadow: none; font-weight: 660; }

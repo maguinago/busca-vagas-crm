@@ -15,12 +15,7 @@ const copy = {
   en: {
     title: 'Gmail settings', back: 'Back to applications', unavailable: 'Gmail authorization is being set up.',
     disconnected: 'Connect the mailbox for this workspace.', read: 'Connect with read-only access',
-    write: 'Connect with read and write access', disconnect: 'Disconnect Gmail',
-    writeDetails: 'Write access lets you label and archive messages, create drafts, and send a draft you explicitly confirm.',
-    search: 'Find application emails', company: 'Application', archive: 'Label and archive selected messages',
-    draft: 'Create a Gmail draft', to: 'To', subject: 'Subject', body: 'Message',
-    send: 'Send this draft', confirm: 'I have reviewed this draft and want to send it now.',
-    noResults: 'No matching incoming mail.', reconnect: 'Gmail authorization has expired. Reconnect your mailbox.',
+    write: 'Connect with read and write access', disconnect: 'Revoke Gmail access',
     failure: 'The Gmail request could not be completed.', wrong: 'Choose the Gmail account registered to this workspace.',
     denied: 'Google did not grant Gmail access. Choose Connect Gmail and approve the requested permission.',
     state: 'This connection attempt expired or was interrupted. Start again from Gmail settings.',
@@ -30,19 +25,12 @@ const copy = {
     offline: 'Google did not provide ongoing access. Disconnect Labuta in your Google Account permissions, then reconnect it here.',
     profile: 'Google authorized the connection, but Labuta could not read the mailbox profile. Check that the Gmail API is enabled in the OAuth project.',
     save: 'Google authorized the mailbox, but Labuta could not save the connection.',
-    saved: 'Draft saved in Gmail.', sent: 'Draft sent.', archived: 'Selected messages labelled and archived.',
-    review: 'Review this draft in Gmail', changeMode: 'Disconnect first to change your access level.',
     mailboxMode: 'Connected mailbox', readMode: 'Read only', writeMode: 'Read and write',
   },
   'pt-BR': {
     title: 'Configurações do Gmail', back: 'Voltar às candidaturas', unavailable: 'A autorização do Gmail está em configuração.',
     disconnected: 'Conecte a caixa de entrada deste espaço.', read: 'Conectar com acesso somente para leitura',
-    write: 'Conectar com acesso para leitura e escrita', disconnect: 'Desconectar Gmail',
-    writeDetails: 'O acesso de escrita permite marcar e arquivar mensagens, criar rascunhos e enviar um rascunho após sua confirmação.',
-    search: 'Buscar e-mails de candidatura', company: 'Candidatura', archive: 'Marcar e arquivar mensagens selecionadas',
-    draft: 'Criar rascunho no Gmail', to: 'Para', subject: 'Assunto', body: 'Mensagem',
-    send: 'Enviar este rascunho', confirm: 'Revisei este rascunho e quero enviá-lo agora.',
-    noResults: 'Nenhum e-mail recebido corresponde à busca.', reconnect: 'A autorização expirou. Reconecte seu Gmail.',
+    write: 'Conectar com acesso para leitura e escrita', disconnect: 'Revogar acesso ao Gmail',
     failure: 'Não foi possível concluir a solicitação ao Gmail.', wrong: 'Escolha a conta Gmail cadastrada neste espaço.',
     denied: 'O Google não concedeu acesso ao Gmail. Reconecte e aprove a permissão solicitada.',
     state: 'Esta tentativa de conexão expirou ou foi interrompida. Inicie outra nas configurações do Gmail.',
@@ -52,8 +40,6 @@ const copy = {
     offline: 'O Google não concedeu acesso contínuo. Remova o Labuta nas permissões da sua conta Google e conecte novamente.',
     profile: 'O Google autorizou a conexão, mas o Labuta não conseguiu consultar a conta. Confira se a API do Gmail está ativa no projeto OAuth.',
     save: 'O Google autorizou a conta, mas o Labuta não conseguiu salvar a conexão.',
-    saved: 'Rascunho salvo no Gmail.', sent: 'Rascunho enviado.', archived: 'Mensagens selecionadas marcadas e arquivadas.',
-    review: 'Revisar rascunho no Gmail', changeMode: 'Desconecte primeiro para mudar o nível de acesso.',
     mailboxMode: 'Conta conectada', readMode: 'Somente leitura', writeMode: 'Leitura e escrita',
   },
 };
@@ -64,14 +50,14 @@ function escape(value = '') {
   })[character]);
 }
 
-function form(action, body, text) {
-  return `<form method="post" action="${settings}"><input type="hidden" name="action" value="${action}">${body}<button>${text}</button></form>`;
+function form(action, text) {
+  return `<form method="post" action="${settings}"><input type="hidden" name="action" value="${action}"><button>${text}</button></form>`;
 }
 
 function render(language, contents, status = 200, theme = 'system') {
   const t = copy[language];
   return new Response(`<!doctype html><html lang="${language}" data-theme="${theme}"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>Labuta</title><link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Labuta</title><link rel="icon" type="image/svg+xml" href="/favicon.svg?v=2">
 <style>:root{font:16px/1.55 system-ui;color:#152b35;background:#f0f4f3}body{margin:0;padding:24px}
 main{max-width:680px;margin:auto;padding:24px;background:white;border:1px solid #cbd8d4;border-radius:12px}
 a{color:#155a50}form,section{margin:16px 0}label{display:block;margin:8px 0}
@@ -200,8 +186,7 @@ async function connect(request, env, db, session, mailbox) {
 }
 
 async function applications(db, id) {
-  const params = new URLSearchParams({ is_demo: 'eq.false', select: 'source_id,record', limit: id ? '1' : '500' });
-  if (id) params.set('source_id', 'eq.' + id);
+  const params = new URLSearchParams({ is_demo: 'eq.false', source_id: 'eq.' + id, select: 'record', limit: '1' });
   const response = await db.request('/rest/v1/crm_applications?' + params);
   if (!response.ok) throw new GmailError('failure');
   return response.json();
@@ -292,7 +277,13 @@ export async function agentGmail(request, env, account, path) {
     const token = await mailboxToken(env, db, saved);
     const messages = await matchingMail(token, job.record);
     const selectedId = draft ? input.messageId : messageId;
-    if (!selectedId) return json({ accessMode: saved.access_mode, messages });
+    if (!selectedId) return json({
+      accessMode: saved.access_mode,
+      messages: messages.map(item => ({
+        ...item,
+        url: 'https://mail.google.com/mail/u/' + encodeURIComponent(saved.mailbox) + '/#all/' + encodeURIComponent(item.threadId),
+      })),
+    });
     const selected = messages.find(item => item.id === selectedId);
     if (!selected) return json({ error: 'Message not found among the results for this application.' }, 404);
     const original = await gmail(token, '/messages/' + encodeURIComponent(selected.id) + '?format=full');
@@ -313,30 +304,6 @@ export async function agentGmail(request, env, account, path) {
   }
 }
 
-function workspaceContents(t, saved, jobs, notice, matches, application, draft) {
-  const options = jobs.map(({ source_id, record }) => `<option value="${escape(source_id)}" ${application === source_id ? 'selected' : ''}>${escape(record.organization)} · ${escape(record.role)}</option>`).join('');
-  const write = saved.access_mode === 'write';
-  let results = '';
-  if (matches) {
-    const list = matches.map(({ id, threadId, fields }) => `<li><label>${write ? `<input type="checkbox" name="message" value="${escape(id)}"> ` : ''}
-<a href="https://mail.google.com/mail/u/${encodeURIComponent(saved.mailbox)}/#all/${encodeURIComponent(threadId)}" target="_blank" rel="noreferrer">${escape(fields.subject || '—')}</a>
-<small>${escape(fields.from)} · ${escape(fields.date)}</small></label></li>`).join('');
-    const html = `<ul>${list}</ul>`;
-    results = !list ? `<p>${t.noResults}</p>` : write
-      ? form('archive', `<input type="hidden" name="application" value="${escape(application)}">${html}`, t.archive) : html;
-  }
-  return `<p>${t.mailboxMode} · ${escape(saved.mailbox)} · ${write ? t.writeMode : t.readMode}</p>
-${notice ? `<p role="status">${notice}</p>` : ''}
-${options ? form('search', `<label>${t.company}<select name="application">${options}</select></label>`, t.search) : ''}
-${results}
-${write ? form('draft', `<label>${t.to}<input type="email" name="to" required maxlength="254"></label>
-<label>${t.subject}<input name="subject" required maxlength="150"></label>
-<label>${t.body}<textarea name="body" rows="7" required maxlength="12000"></textarea></label>`, t.draft) : ''}
-${write && draft ? `<a href="https://mail.google.com/mail/u/${encodeURIComponent(saved.mailbox)}/#drafts" target="_blank" rel="noreferrer">${t.review}</a>
-${form('send', `<input type="hidden" name="draft" value="${escape(draft)}"><label><input type="checkbox" name="confirm" value="yes" required> ${t.confirm}</label>`, t.send)}` : ''}
-<p>${t.changeMode}</p>${form('disconnect', '', t.disconnect)}`;
-}
-
 export async function gmailPage(request, env, account, session) {
   const language = localeFor(request);
   const t = copy[language];
@@ -348,13 +315,9 @@ export async function gmailPage(request, env, account, session) {
     const db = await client(env, account);
     if (url.pathname === callback && request.method === 'GET') return await connect(request, env, db, session, mailbox);
     const saved = await connection(db);
-    let notice;
     const issue = url.searchParams.get('issue');
     const alert = ['state', 'denied', 'exchange', 'client', 'scope', 'offline', 'profile', 'save', 'wrong', 'failure'].includes(issue)
       ? `<p role="alert">${t[issue]}</p>` : '';
-    let application;
-    let matches;
-    let draft;
     let data;
     if (request.method === 'POST') {
       if (request.headers.get('Origin') !== url.origin ||
@@ -365,49 +328,27 @@ export async function gmailPage(request, env, account, session) {
       data = new URLSearchParams(raw);
     } else if (request.method !== 'GET') return view(t.failure, 405);
     const action = data?.get('action');
-    if (!saved) {
-      if (['read', 'write'].includes(action) && request.method === 'POST') return begin(env, session, action, mailbox);
-      return view(`${alert}<p>${t.disconnected}</p>${form('read', '', t.read)}
-<p>${t.writeDetails}</p>${form('write', '', t.write)}`);
+    if (['read', 'write'].includes(action)) {
+      if (saved?.access_mode === action) return redirect(settings);
+      return begin(env, session, action, mailbox);
     }
-    if (action === 'disconnect') {
+    if (action === 'disconnect' && saved) {
       const refresh = await unseal(env, db.owner, saved.encrypted_refresh);
-      await fetch(oauth + '/revoke', { method: 'POST', body: new URLSearchParams({ token: refresh }), signal: AbortSignal.timeout(8000) });
+      const revoked = await fetch(oauth + '/revoke', { method: 'POST', body: new URLSearchParams({ token: refresh }), signal: AbortSignal.timeout(8000) });
+      if (!revoked.ok) {
+        const detail = await revoked.json().catch(() => ({}));
+        if (revoked.status !== 400 || detail.error !== 'invalid_token') throw new GmailError('failure');
+      }
       const response = await db.request('/rest/v1/crm_gmail_connections?owner_id=eq.' + db.owner, { method: 'DELETE' });
       if (!response.ok) throw new GmailError('failure');
       return redirect(settings);
     }
-    const jobs = await applications(db);
-    if (action) {
-      if (action !== 'search' && saved.access_mode !== 'write') return view(t.failure, 403);
-      const token = await mailboxToken(env, db, saved);
-      application = data.get('application');
-      if (action === 'search' || action === 'archive') {
-        matches = await matchingMail(token, jobs.find(job => job.source_id === application)?.record);
-      }
-      if (action === 'archive') {
-        const selected = matches.filter(item => data.getAll('message').includes(item.id));
-        if (!selected.length) throw new GmailError('failure');
-        const labels = await gmail(token, '/labels');
-        const label = labels.labels.find(item => item.name === 'Job search') ||
-          await gmail(token, '/labels', { name: 'Job search' });
-        await gmail(token, '/messages/batchModify', {
-          ids: selected.map(item => item.id), addLabelIds: [label.id], removeLabelIds: ['INBOX'],
-        });
-        notice = t.archived;
-      }
-      if (action === 'draft') {
-        draft = (await gmail(token, '/drafts', { message: { raw: prepareDraft(data) } })).id;
-        notice = t.saved;
-      }
-      if (action === 'send') {
-        const id = data.get('draft');
-        if (data.get('confirm') !== 'yes' || !/^[\w-]{1,250}$/.test(id || '')) throw new GmailError('failure');
-        await gmail(token, '/drafts/send', { id });
-        notice = t.sent;
-      }
-    }
-    return view(workspaceContents(t, saved, jobs, notice, matches, application, draft));
+    if (action) return view(t.failure, 400);
+    const state = saved
+      ? '<p>' + t.mailboxMode + ' · ' + escape(saved.mailbox) + ' · ' + (saved.access_mode === 'write' ? t.writeMode : t.readMode) + '</p>'
+      : '<p>' + t.disconnected + '</p>';
+    return view(alert + state + form('read', t.read) + form('write', t.write) +
+      (saved ? form('disconnect', t.disconnect) : ''));
   } catch (error) {
     const reason = error instanceof GmailError && Object.hasOwn(t, error.message) ? error.message : 'failure';
     if (url.pathname === callback) return redirect(settings + '?issue=' + reason, stateCookie('', 0));

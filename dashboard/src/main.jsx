@@ -182,6 +182,41 @@ function Activity({ job, onAdd }) {
   </section>
 }
 
+function RelatedEmails({ jobId }) {
+  const { t } = useContext(LocaleContext)
+  const [result, setResult] = useState(null)
+  useEffect(() => {
+    const controller = new AbortController()
+    fetch('/api/applications/' + encodeURIComponent(jobId) + '/related-emails', { signal: controller.signal })
+      .then(async response => {
+        if (response.status === 409) return { connect: true }
+        if (!response.ok) return { error: true }
+        return response.json()
+      })
+      .then(setResult)
+      .catch(error => { if (error.name !== 'AbortError') setResult({ error: true }) })
+    return () => controller.abort()
+  }, [jobId])
+
+  if (!result) return <p role="status" className="muted">{t('Looking for related emails…')}</p>
+  if (result.connect) return <a className="text-link" href="/settings/gmail">{t('Connect or reconnect Gmail in Settings')}</a>
+  if (result.error) return <p role="alert" className="muted">{t('Related emails are temporarily unavailable.')}</p>
+  if (!result.messages.length) return <p className="muted">{t('No related emails found.')}</p>
+  const threads = result.messages.filter((item, index, items) => items.findIndex(other => other.threadId === item.threadId) === index)
+  return <ul className="grid gap-2">
+    {threads.map(({ threadId, url, fields }) => <li key={threadId}>
+      <a className="document-row" href={url} target="_blank" rel="noreferrer">
+        <span className="document-icon"><Mail size={17} aria-hidden="true" /></span>
+        <span className="min-w-0 flex-1">
+          <span className="document-title">{fields.subject || t('Open in Gmail')}</span>
+          <span className="document-meta">{fields.from}</span>
+        </span>
+        <ExternalLink size={15} aria-hidden="true" />
+      </a>
+    </li>)}
+  </ul>
+}
+
 function Details({ job, onPreview, onEdit, onAdd, onArchive, onStar, saving, caroline }) {
   const { t, language } = useContext(LocaleContext)
   const latest = job.events[0]
@@ -215,6 +250,7 @@ function Details({ job, onPreview, onEdit, onAdd, onArchive, onStar, saving, car
         <TabsTrigger value="overview">{t('Overview')}</TabsTrigger>
         <TabsTrigger value="submitted">{t('Submitted info')}</TabsTrigger>
         {!caroline && <TabsTrigger value="activity">{t('Activity')} {job.events.length > 0 && <span className="tab-count">{job.events.length}</span>}</TabsTrigger>}
+        {shared && !demo && <TabsTrigger value="emails">{t('Related emails')}</TabsTrigger>}
       </TabsList>
       <TabsContent value="overview" className="detail-section">
         <Documents job={job} onPreview={onPreview} />
@@ -234,6 +270,7 @@ function Details({ job, onPreview, onEdit, onAdd, onArchive, onStar, saving, car
       </TabsContent>
       <TabsContent value="submitted"><SubmittedInfo job={job} onEdit={onEdit} /></TabsContent>
       {!caroline && <TabsContent value="activity"><Activity job={job} onAdd={onAdd} /></TabsContent>}
+      {shared && !demo && <TabsContent value="emails" className="detail-section"><RelatedEmails key={job.id} jobId={job.id} /></TabsContent>}
     </Tabs>
   </Card>
 }
@@ -396,7 +433,7 @@ function App() {
   return <LocaleContext.Provider value={{ language, t }}>
     <header className="top-bar">
       <div className="top-content">
-        <div className="brand"><img className="brand-mark" src="/favicon.svg" alt="" /><span>Labuta Job Search</span></div>
+        <div className="brand"><img className="brand-mark" src="/favicon.svg?v=2" alt="" /><span>Labuta Job Search</span></div>
         <div className="top-actions"><span className="local-label"><ShieldCheck size={15} /> {t(demo ? 'Portfolio demo' : privatePortfolio || shared ? 'Private workspace' : 'Local workspace')}</span>
           {demo ? <Button asChild variant="outline" size="sm" className="account-action">
             <a href={shared ? '/login' : '/private/enter'}>{t(shared ? 'Sign in' : 'Owner sign-in')}</a>

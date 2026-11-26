@@ -67,7 +67,7 @@ function loginPage(request, failure = '', clientId = '', origin = '') {
 <div id="g_id_onload" data-client_id="${clientId}" data-login_uri="${origin}/auth/google" data-ux_mode="redirect" data-auto_prompt="false"></div>
 <div class="g_id_signin" data-type="standard" data-text="signin_with" data-locale="${lang}"></div>` : '';
   return message(200, `<!doctype html><html lang="${lang}" data-theme="${pageTheme(request)}"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>Labuta</title><link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Labuta</title><link rel="icon" type="image/svg+xml" href="/favicon.svg?v=2">
 <style>
   :root{font:16px/1.45 system-ui,sans-serif;background:#f0f4f3;color:#132630;color-scheme:light}
   body{margin:0;padding:24px;min-height:100vh;min-height:100svh;display:grid;place-items:center;box-sizing:border-box}
@@ -185,6 +185,10 @@ export default {
     }
     if (url.pathname === '/settings/gmail' || url.pathname === '/auth/gmail/callback') {
       return gmailPage(request, env, account, cookieValue(request, cookieName));
+    }
+    const relatedMail = /^\/api\/applications\/([\w-]{1,128})\/related-emails$/.exec(url.pathname);
+    if (relatedMail && request.method === 'GET') {
+      return agentGmail(request, env, account, `/${relatedMail[1]}/gmail/messages`);
     }
     if (env.ASSETS && request.method === 'GET' && url.pathname === '/') {
       return serveAssets(request, env);
