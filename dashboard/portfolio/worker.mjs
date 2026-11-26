@@ -1,5 +1,6 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { CrmRelay } from '../../launcher/nuvem/worker/index.mjs'
+import { cloudEnabled, cloudRequest } from '../../launcher/nuvem/worker/supabase.mjs'
 
 export { CrmRelay }
 
@@ -98,6 +99,17 @@ export default {
     const url = new URL(request.url)
     const trustedOrigin = Boolean(env.CRM_ORIGIN && url.origin === env.CRM_ORIGIN)
     const authenticated = trustedOrigin && ownerAuthenticated(request, env)
+    if (url.pathname === '/api/demo/applications' && request.method === 'GET') {
+      if (!trustedOrigin || !env.CRM_SUPABASE_URL || !env.CRM_SUPABASE_KEY) return reply(503, 'Demo data is unavailable.')
+      try {
+        const endpoint = env.CRM_SUPABASE_URL + '/rest/v1/crm_applications?is_demo=eq.true&select=record&order=source_id'
+        const source = await fetch(endpoint, { headers: { apikey: env.CRM_SUPABASE_KEY } })
+        if (!source.ok) return reply(503, 'Demo data is unavailable.')
+        return Response.json((await source.json()).map(row => row.record))
+      } catch {
+        return reply(503, 'Demo data is unavailable.')
+      }
+    }
     if (url.pathname === '/' && request.method === 'GET') {
       const workspace = url.searchParams.get('workspace')
       const wantsPrivate = workspace === 'private'
@@ -132,6 +144,9 @@ export default {
     if (change && request.headers.get('Origin') !== url.origin) return reply(403, 'Invalid request origin.')
     if (change && !/^application\/json(?:;|$)/i.test(request.headers.get('Content-Type') || '')) return reply(415, 'Send JSON.')
     if (change && Number(request.headers.get('Content-Length')) > 80_000) return reply(413, 'Request is too large.')
+    if (cloudEnabled(env, 'owner')) {
+      return cloudRequest(request, env, 'owner', url.pathname.slice(privateApi.length), false, true)
+    }
     const body = change ? await request.text() : undefined
     if (body && Buffer.byteLength(body) > 80_000) return reply(413, 'Request is too large.')
     url.pathname = url.pathname.slice('/private'.length)

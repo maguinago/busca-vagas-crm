@@ -1,6 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { googleClientId, googleEmail } from './google.mjs';
 import { adaptCarolineRequest } from '../../../dashboard/src/caroline.js';
+import { cloudEnabled, cloudRequest } from './supabase.mjs';
 
 const readPaths = new Set(['/', '/interface.js', '/api/candidaturas', '/documento']);
 const sessionSeconds = 8 * 60 * 60;
@@ -72,6 +73,19 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.origin !== env.CRM_ORIGIN) return message(404, 'Página indisponível.');
+    const internal = /^\/internal\/(vm|owner)\/crm(?=\/|$)/.exec(url.pathname);
+    if (internal) {
+      const owner = internal[1] === 'owner';
+      const token = owner ? env.CRM_OWNER_RELAY_TOKEN : env.RELAY_TOKEN;
+      if (!token || !equal(request.headers.get('Authorization') || '', 'Bearer ' + token)) {
+        return message(403, 'Acesso restrito.');
+      }
+      if (!['GET', 'PUT', 'POST', 'DELETE'].includes(request.method)) return message(405, 'Método indisponível.');
+      if (!url.pathname.includes('/documents/') && Number(request.headers.get('Content-Length')) > 2_000_000) {
+        return message(413, 'Dados acima do tamanho permitido.');
+      }
+      return cloudRequest(request, env, owner ? 'owner' : 'candidate', url.pathname.slice(internal[0].length), true);
+    }
     const googleId = googleClientId(env);
     if (url.pathname === '/__bridge' || url.pathname === '/__bridge/owner') {
       const owner = url.pathname === '/__bridge/owner';
@@ -124,6 +138,16 @@ export default {
       return new Response(asset.body, { status: asset.status, headers });
     }
     const owner = account === 'owner';
+    const applicationsPath = /^\/api\/applications(?=\/|$)/.exec(url.pathname);
+    if (applicationsPath && cloudEnabled(env, account)) {
+      if (!['GET', 'POST'].includes(request.method)) return message(405, 'Método indisponível.');
+      if (request.method === 'POST') {
+        if (request.headers.get('Origin') !== url.origin) return message(403, 'Origem inválida.');
+        if (!request.headers.get('Content-Type')?.startsWith('application/json')) return message(415, 'Envie dados JSON.');
+        if (Number(request.headers.get('Content-Length')) > 80_000) return message(413, 'Dados acima do tamanho permitido.');
+      }
+      return cloudRequest(request, env, account, url.pathname.slice(applicationsPath[0].length));
+    }
     const relay = env.CRM_RELAY.getByName(owner ? 'owner' : 'zapson');
     const candidateApi = !owner && /^\/api\/applications(?:\/[\w-]+)?$/.test(url.pathname);
     const read = request.method === 'GET' && (owner
