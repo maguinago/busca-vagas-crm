@@ -16,6 +16,7 @@ const copy = {
     title: 'Gmail settings', back: 'Back to applications', unavailable: 'Gmail authorization is being set up.',
     disconnected: 'Connect the mailbox for this workspace.', read: 'Connect with read-only access',
     write: 'Connect with read and write access', disconnect: 'Revoke Gmail access',
+    upgrade: 'Switch to read/write access', downgrade: 'To switch to read-only access, revoke the current grant and reconnect.',
     failure: 'The Gmail request could not be completed.', wrong: 'Choose the Gmail account registered to this workspace.',
     denied: 'Google did not grant Gmail access. Choose Connect Gmail and approve the requested permission.',
     state: 'This connection attempt expired or was interrupted. Start again from Gmail settings.',
@@ -31,6 +32,7 @@ const copy = {
     title: 'Configurações do Gmail', back: 'Voltar às candidaturas', unavailable: 'A autorização do Gmail está em configuração.',
     disconnected: 'Conecte a caixa de entrada deste espaço.', read: 'Conectar com acesso somente para leitura',
     write: 'Conectar com acesso para leitura e escrita', disconnect: 'Revogar acesso ao Gmail',
+    upgrade: 'Mudar para leitura e escrita', downgrade: 'Para usar somente leitura, revogue o acesso atual e reconecte.',
     failure: 'Não foi possível concluir a solicitação ao Gmail.', wrong: 'Escolha a conta Gmail cadastrada neste espaço.',
     denied: 'O Google não concedeu acesso ao Gmail. Reconecte e aprove a permissão solicitada.',
     state: 'Esta tentativa de conexão expirou ou foi interrompida. Inicie outra nas configurações do Gmail.',
@@ -165,6 +167,7 @@ async function connect(request, env, db, session, mailbox) {
   const query = new URL(request.url).searchParams;
   if (!state) throw new GmailError('state');
   if (query.has('error')) throw new GmailError('denied');
+  if (state.mode === 'read' && (await connection(db))?.access_mode === 'write') throw new GmailError('downgrade');
   const code = query.get('code');
   if (!code) throw new GmailError('exchange');
   const received = await tokens(env, {
@@ -316,7 +319,7 @@ export async function gmailPage(request, env, account, session) {
     if (url.pathname === callback && request.method === 'GET') return await connect(request, env, db, session, mailbox);
     const saved = await connection(db);
     const issue = url.searchParams.get('issue');
-    const alert = ['state', 'denied', 'exchange', 'client', 'scope', 'offline', 'profile', 'save', 'wrong', 'failure'].includes(issue)
+    const alert = ['state', 'denied', 'exchange', 'client', 'scope', 'offline', 'profile', 'save', 'wrong', 'failure', 'downgrade'].includes(issue)
       ? `<p role="alert">${t[issue]}</p>` : '';
     let data;
     if (request.method === 'POST') {
@@ -330,6 +333,7 @@ export async function gmailPage(request, env, account, session) {
     const action = data?.get('action');
     if (['read', 'write'].includes(action)) {
       if (saved?.access_mode === action) return redirect(settings);
+      if (action === 'read' && saved?.access_mode === 'write') return redirect(settings + '?issue=downgrade');
       return begin(env, session, action, mailbox);
     }
     if (action === 'disconnect' && saved) {
@@ -347,8 +351,10 @@ export async function gmailPage(request, env, account, session) {
     const state = saved
       ? '<p>' + t.mailboxMode + ' · ' + escape(saved.mailbox) + ' · ' + (saved.access_mode === 'write' ? t.writeMode : t.readMode) + '</p>'
       : '<p>' + t.disconnected + '</p>';
-    return view(alert + state + form('read', t.read) + form('write', t.write) +
-      (saved ? form('disconnect', t.disconnect) : ''));
+    if (!saved) return view(alert + state + form('read', t.read) + form('write', t.write));
+    const change = saved.access_mode === 'read' ? form('write', t.upgrade)
+      : issue === 'downgrade' ? '' : `<p>${t.downgrade}</p>`;
+    return view(alert + state + change + form('disconnect', t.disconnect));
   } catch (error) {
     const reason = error instanceof GmailError && Object.hasOwn(t, error.message) ? error.message : 'failure';
     if (url.pathname === callback) return redirect(settings + '?issue=' + reason, stateCookie('', 0));
