@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import {
   Archive, ArchiveRestore, ArrowUpRight, BriefcaseBusiness, CalendarDays, Check,
   ChevronRight, ClipboardList, Clock3, ExternalLink, FileText, History, Inbox,
-  ListFilter, Mail, Plus, RefreshCw, Search, ShieldCheck, Star,
+  ListFilter, LogOut, Mail, Plus, RefreshCw, Search, ShieldCheck, Star,
 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -381,8 +381,8 @@ function App() {
         <div className="brand"><span className="brand-mark"><BriefcaseBusiness size={20} /></span><span>{t('Job Search')}</span></div>
         <div className="top-actions"><span className="local-label"><ShieldCheck size={15} /> {t(privatePortfolio || shared ? 'Private workspace' : portfolio ? 'Portfolio demo' : 'Local workspace')}</span>
           {privatePortfolio || shared ? <form action={shared ? '/auth/logout' : '/private/logout'} method="post">
-            <Button type="submit" variant="outline" size="sm">{t('Sign out')}</Button>
-          </form> : portfolio && <Button asChild variant="outline" size="sm">
+            <Button type="submit" variant="outline" size="sm" className="account-action"><LogOut aria-hidden="true" />{t('Sign out')}</Button>
+          </form> : portfolio && <Button asChild variant="outline" size="sm" className="account-action">
             <a href="/private/enter">{t('Owner sign-in')}</a>
           </Button>}
           <select className="language-select" aria-label={t('Language')} value={language} onChange={event => {

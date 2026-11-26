@@ -51,6 +51,8 @@
 }
 .top-actions { gap: .6rem; }
 .top-actions button:hover { background: #283858; color: white; }
+.top-actions .account-action { border-color: #647392; background: transparent; color: #fff; }
+.top-actions .account-action:hover { background: #283858; color: #fff; }
 .local-label { gap: .4rem; color: #e2eafc; font-size: .875rem; }
 .language-select { color: #fff; border: 1px solid #647392; border-radius: 6px; padding: .3rem .4rem; font-size: .82rem; background: #152342; }
 .language-select:focus-visible { outline: 2px solid #a7b7ff; outline-offset: 2px; }
