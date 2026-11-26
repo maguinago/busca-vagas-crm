@@ -214,7 +214,7 @@ p.event-action { margin-top: .25rem; color: #795219; font-weight: 620; }
 @media (max-width: 800px) {
   .top-content { padding: 0 1rem; }
   .workspace { padding: 1.3rem 1rem 1.8rem; }
-  .workspace-grid { grid-template-columns: 1fr; }
+  .workspace-grid { grid-template-columns: minmax(0, 1fr); }
   .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .55rem; }
   .job-list { max-height: 16.5rem; }
   .detail-header { padding: 1.14rem 1rem .85rem; }
