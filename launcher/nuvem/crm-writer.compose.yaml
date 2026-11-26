@@ -1,0 +1,29 @@
+name: busca-vagas-crm-writer
+
+services:
+  gateway:
+    image: busca-vagas-agente
+    entrypoint: [node, /opt/writer/vm-crm-gateway.mjs]
+    user: "1000:1000"
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 128m
+    pids_limit: 64
+    environment:
+      CRM_WORKER_ORIGIN: "${CRM_WORKER_ORIGIN:?Configure a origem do CRM}"
+    volumes:
+      - ./worker/vm-crm-gateway.mjs:/opt/writer/vm-crm-gateway.mjs:ro
+      - egress:/egresso
+    secrets: [crm_vm_token]
+    restart: unless-stopped
+
+volumes:
+  egress:
+    external: true
+    name: busca-vagas_socket-egresso
+
+secrets:
+  crm_vm_token:
+    file: "${CRM_VM_TOKEN_FILE:?Configure o arquivo privado da credencial}"
