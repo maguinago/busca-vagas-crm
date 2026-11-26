@@ -402,7 +402,7 @@ function App() {
       {error && !modal && <p role="alert" className="error">{t(error)}</p>}
       {privatePortfolio && error && !jobs && <p className="mb-4 flex gap-4">
         <a className="text-link" href="/private/enter">{t('Sign in again')}</a>
-        <a className="text-link" href="/">{t('Open the portfolio demo')}</a>
+        <a className="text-link" href="/?workspace=demo">{t('Open the portfolio demo')}</a>
       </p>}
       <div className="workspace-grid">
         <Card className="list-card">

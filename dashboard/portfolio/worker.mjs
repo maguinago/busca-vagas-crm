@@ -50,16 +50,19 @@ function loginPage(status = 200, error = '') {
   body{margin:0;font:16px/1.5 system-ui;color:#15283d;background:#f4f7fa;display:grid;min-height:100svh;place-items:center}
   main{box-sizing:border-box;width:min(92%,27rem);padding:2rem;border:1px solid #dce3eb;background:white;border-radius:1rem}
   h1{margin:0;font-size:1.55rem}p{color:#53647a}label{display:block;margin-top:1rem;font-weight:600}
-  input,button{box-sizing:border-box;width:100%;padding:.64rem;font:inherit;border-radius:.4rem}
+  input,button,.visitor{box-sizing:border-box;width:100%;padding:.64rem;font:inherit;border-radius:.4rem}
   input{margin-top:.3rem;border:1px solid #8b99a8}button{margin:1.2rem 0;border:0;background:#155a9e;color:white;cursor:pointer}
-  a{color:#155a9e}.error{color:#9f1d27}
+  .visitor{display:block;border:1px solid #8b99a8;color:#155a9e;text-align:center;text-decoration:none}
+  .visitor:hover{background:#edf4fb}.visitor:focus-visible{outline:2px solid #155a9e;outline-offset:2px}
+  .error{color:#9f1d27}
   </style></head><body><main><h1>Owner sign-in</h1><p>Sign in to open your private application tracker.</p>
   ${error ? `<p class="error" role="alert">${error}</p>` : ''}
   <form action="/private/session" method="post">
     <label>Email<input type="email" name="email" required maxlength="254" autocomplete="username"></label>
     <label>Password<input type="password" name="password" required maxlength="256" autocomplete="current-password"></label>
     <button type="submit">Sign in</button>
-  </form><a href="/">Open the portfolio demo</a></main></body></html>`
+  </form><a class="visitor" href="/?workspace=demo">Continue as visitor</a>
+  <p>Explore sample applications, documents, and recruiter updates.</p></main></body></html>`
   return new Response(page, { status, headers: {
     'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'same-origin',
     'X-Content-Type-Options': 'nosniff',
@@ -96,8 +99,9 @@ export default {
     const trustedOrigin = Boolean(env.CRM_ORIGIN && url.origin === env.CRM_ORIGIN)
     const authenticated = trustedOrigin && ownerAuthenticated(request, env)
     if (url.pathname === '/' && request.method === 'GET') {
-      const wantsPrivate = url.searchParams.get('workspace') === 'private'
-      if (authenticated && !wantsPrivate) return redirect('/?workspace=private')
+      const workspace = url.searchParams.get('workspace')
+      const wantsPrivate = workspace === 'private'
+      if (authenticated && !wantsPrivate && workspace !== 'demo') return redirect('/?workspace=private')
       if (!authenticated && wantsPrivate) return redirect('/')
       if (authenticated) {
         const asset = await env.ASSETS.fetch(request)
