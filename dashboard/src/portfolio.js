@@ -55,18 +55,32 @@ const eventStatuses = {
   offer: 'offer', rejection: 'rejected', withdrawal: 'withdrawn',
 }
 
-function loadRecords() {
+let advertisedRecords
+
+async function loadRecords() {
+  advertisedRecords ??= fetch('/api/demo/applications')
+    .then(response => response.ok ? response.json() : [])
+    .then(remote => Array.isArray(remote) && remote.length
+      ? remote.map(record => ({
+        ...record,
+        files: Object.fromEntries(Object.entries(record.files || {})
+          .filter(([kind]) => Object.hasOwn(documents, kind))
+          .map(([kind, file]) => [kind, { ...file, url: documents[kind].url }])),
+      }))
+      : records)
+    .catch(() => records)
+  const activeRecords = await advertisedRecords
   const saved = localStorage.getItem(storageKey)
-  if (!saved) return records
+  if (!saved) return activeRecords
   const previous = JSON.parse(saved)
-  return records.map(record => ({
+  return activeRecords.map(record => ({
     ...record, ...previous.find(item => item.id === record.id),
     location: record.location, pay: record.pay,
   }))
 }
 
-export function portfolioRequest(url, data) {
-  const jobs = loadRecords()
+export async function portfolioRequest(url, data) {
+  const jobs = await loadRecords()
   if (data === undefined) return jobs
 
   const [, id, events] = url.match(/^\/api\/applications\/([^/]+)(\/events)?$/) || []

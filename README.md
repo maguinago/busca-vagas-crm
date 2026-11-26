@@ -1,12 +1,9 @@
 # Busca de Vagas CRM
 
-The React interface lives in `dashboard/src` and supports English and Brazilian Portuguese. The private build uses the signed-in account to choose its data source. The public portfolio build uses fictional fixtures.
+Labuta serves one React app for the signed-in workspaces and the visitor demo. The Worker identifies the signed-in account before querying Supabase. Visitors see fictional applications and can try changes in their browser.
 
 | Build | Command in `dashboard/` | Output |
 | --- | --- | --- |
-| Shared signed-in CRM | `npm run build:shared` | `shared-dist/` |
-| Public portfolio demo | `npm run build:portfolio` | `portfolio-dist/` |
+| Labuta on Cloudflare Pages | `npm run build:pages` | `shared-dist/` |
 
-Install dependencies with `npm ci` before building. The private Worker is `launcher/nuvem/worker/index.mjs`. Copy its Wrangler example to a local configuration and set the deployment origin, login email addresses, and Google Web client ID. Configure passwords and relay tokens as Worker secrets. Give each backend its own relay token. The personal connector uses the local application API. The candidate connector uses the VM's CRM database and document routes. Neither configuration needs the other workspace's records.
-
-The public demo deploys with `dashboard/portfolio/wrangler.toml`. The demo can run independently while the shared Worker handles signed-in workspaces. Production credentials, job records, and real application documents belong in their respective private stores, outside this repository.
+Cloudflare Pages builds from `main` with `dashboard/` as the root directory and `shared-dist/` as the output. The build bundles `dashboard/pages/entry.mjs` into an advanced-mode Pages Function. Keep session credentials, writer tokens, and tenant credentials in encrypted production variables. Real applications and documents live in Supabase.

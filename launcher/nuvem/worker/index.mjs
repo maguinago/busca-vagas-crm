@@ -19,8 +19,20 @@ function message(status, body, headers = {}) {
   return new Response(body, { status, headers: { 'Cache-Control': 'no-store', ...headers } });
 }
 
+async function serveAssets(request, env, isDemo = false) {
+  const url = new URL(request.url);
+  if (isDemo) url.pathname = '/';
+  const asset = await env.ASSETS.fetch(new Request(url, request));
+  const headers = new Headers(asset.headers);
+  headers.set('Cache-Control', 'no-store');
+  headers.set('Referrer-Policy', 'same-origin');
+  headers.set('X-Frame-Options', 'DENY');
+  return new Response(asset.body, { status: asset.status, headers });
+}
+
 function signature(value, env) {
-  return createHmac('sha256', env.CRM_PASSWORD).update(`crm-session:${env.CRM_ORIGIN}:${value}`).digest('base64url');
+  return createHmac('sha256', env.CRM_SESSION_SECRET || env.CRM_PASSWORD)
+    .update(`crm-session:${env.CRM_ORIGIN}:${value}`).digest('base64url');
 }
 
 function sessionCookie(env, account, sameSite = 'Strict') {
@@ -36,7 +48,7 @@ function accountForEmail(email, env) {
 }
 
 function signedInAccount(request, env) {
-  if (!env.CRM_PASSWORD) return null;
+  if (!env.CRM_SESSION_SECRET && !env.CRM_PASSWORD) return null;
   const cookie = request.headers.get('Cookie')?.split(/;\s*/).find(value => value.startsWith(cookieName + '='));
   const match = cookie?.slice(cookieName.length + 1).match(/^((candidate|owner)\.(\d{10})\.[A-Za-z0-9_-]{22})\.([A-Za-z0-9_-]{43})$/);
   return match && Number(match[3]) > Date.now() / 1000 && equal(match[4], signature(match[1], env)) ? match[2] : null;
@@ -55,13 +67,14 @@ function loginPage(error = '', clientId = '', origin = '') {
   h1{font-size:1.75rem;margin:0 0 20px}form,label{display:grid;gap:6px}form{gap:14px}
   input,button{box-sizing:border-box;width:100%;padding:10px;border:1px solid #b8c9c5;border-radius:6px;font:inherit}
   button{color:white;background:#155a50;border-color:#155a50;cursor:pointer}p{margin:0 0 16px;color:#982a27}.g_id_signin{margin-bottom:18px}
+  .visitor{display:block;margin-top:14px;padding:10px;border:1px solid #b8c9c5;border-radius:6px;text-align:center;color:#155a50;text-decoration:none}
 </style>
 <main><h1>Busca de Vagas</h1>${error ? `<p role="alert">${error}</p>` : ''}${google}
 <form method="post" action="/entrar">
   <label>E-mail<input name="email" type="email" autocomplete="username" required maxlength="254"></label>
   <label>Senha do painel<input name="password" type="password" autocomplete="current-password" required maxlength="128"></label>
   <button type="submit">Entrar</button>
-</form></main></html>`, {
+</form><a class="visitor" href="/demo">Continuar como visitante</a></main></html>`, {
     'Content-Type': 'text/html; charset=utf-8',
     'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline' https://accounts.google.com/gsi/style; script-src https://accounts.google.com/gsi/client; frame-src https://accounts.google.com/gsi/; connect-src https://accounts.google.com/gsi/; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
     'Referrer-Policy': 'same-origin',
@@ -88,6 +101,7 @@ export default {
     }
     const googleId = googleClientId(env);
     if (url.pathname === '/__bridge' || url.pathname === '/__bridge/owner') {
+      if (!env.CRM_RELAY) return message(404, 'Página indisponível.');
       const owner = url.pathname === '/__bridge/owner';
       const relayToken = owner ? env.CRM_OWNER_RELAY_TOKEN : env.RELAY_TOKEN;
       const protocols = request.headers.get('Sec-WebSocket-Protocol')?.split(/,\s*/);
@@ -99,7 +113,7 @@ export default {
     }
 
     if (url.pathname === '/auth/google' && request.method === 'POST') {
-      if (!googleId || !env.CRM_PASSWORD) return message(404, 'Página indisponível.');
+      if (!googleId || (!env.CRM_SESSION_SECRET && !env.CRM_PASSWORD)) return message(404, 'Página indisponível.');
       let email;
       try { email = await googleEmail(request, googleId); } catch { /* The password form remains available. */ }
       const account = accountForEmail(email, env);
@@ -116,26 +130,42 @@ export default {
       const form = new URLSearchParams(body);
       const account = accountForEmail(form.get('email')?.trim().toLowerCase(), env);
       const password = account === 'candidate' ? env.CRM_PASSWORD : account === 'owner' ? env.CRM_OWNER_PASSWORD : null;
-      if (!password || !env.CRM_PASSWORD || !equal(form.get('password') || '', password)) return loginPage('E-mail ou senha incorretos.', googleId, url.origin);
+      if (!password || (!env.CRM_SESSION_SECRET && !env.CRM_PASSWORD) ||
+          !equal(form.get('password') || '', password)) return loginPage('E-mail ou senha incorretos.', googleId, url.origin);
       return message(303, null, {
         Location: '/',
         'Set-Cookie': sessionCookie(env, account),
       });
     }
     const account = signedInAccount(request, env);
+    if (request.method === 'GET' && url.pathname === '/entrar') {
+      return account ? message(303, null, { Location: '/' }) : loginPage('', googleId, url.origin);
+    }
+    if (request.method === 'GET' && url.pathname === '/api/demo/applications') {
+      if (!env.CRM_SUPABASE_URL || !env.CRM_SUPABASE_KEY) return message(503, 'Demonstração indisponível.');
+      try {
+        const demoUrl = env.CRM_SUPABASE_URL + '/rest/v1/crm_applications?is_demo=eq.true&select=record&order=source_id';
+        const result = await fetch(demoUrl, { headers: { apikey: env.CRM_SUPABASE_KEY } });
+        if (!result.ok) return message(503, 'Demonstração indisponível.');
+        return Response.json((await result.json()).map(item => item.record), { headers: { 'Cache-Control': 'no-store' } });
+      } catch {
+        return message(503, 'Demonstração indisponível.');
+      }
+    }
+    if (env.ASSETS && request.method === 'GET' && (url.pathname === '/demo' || url.pathname.startsWith('/assets/'))) {
+      return serveAssets(request, env, url.pathname === '/demo');
+    }
+    if (!account && request.method === 'GET' && url.pathname === '/') {
+      return message(303, null, { Location: '/demo' });
+    }
     if (!account) {
-      return request.method === 'GET' && url.pathname === '/' ? loginPage('', googleId, url.origin) : message(401, 'Entre com o e-mail e a senha do painel.');
+      return message(401, 'Entre com o e-mail e a senha do painel.');
     }
     if (url.pathname === '/auth/logout' && request.method === 'POST' && request.headers.get('Origin') === url.origin) {
       return message(303, null, { Location: '/', 'Set-Cookie': `${cookieName}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax` });
     }
-    if (env.ASSETS && request.method === 'GET' && (url.pathname === '/' || url.pathname.startsWith('/assets/'))) {
-      const asset = await env.ASSETS.fetch(request);
-      const headers = new Headers(asset.headers);
-      headers.set('Cache-Control', 'no-store');
-      headers.set('Referrer-Policy', 'same-origin');
-      headers.set('X-Frame-Options', 'DENY');
-      return new Response(asset.body, { status: asset.status, headers });
+    if (env.ASSETS && request.method === 'GET' && url.pathname === '/') {
+      return serveAssets(request, env);
     }
     const owner = account === 'owner';
     const applicationsPath = /^\/api\/applications(?=\/|$)/.exec(url.pathname);
@@ -148,6 +178,7 @@ export default {
       }
       return cloudRequest(request, env, account, url.pathname.slice(applicationsPath[0].length));
     }
+    if (!env.CRM_RELAY) return message(404, 'Página indisponível.');
     const relay = env.CRM_RELAY.getByName(owner ? 'owner' : 'zapson');
     const candidateApi = !owner && /^\/api\/applications(?:\/[\w-]+)?$/.test(url.pathname);
     const read = request.method === 'GET' && (owner

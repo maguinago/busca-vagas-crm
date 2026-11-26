@@ -43,6 +43,7 @@ const localZone = 'America/Sao_Paulo'
 const portfolio = import.meta.env.MODE === 'portfolio'
 const shared = import.meta.env.MODE === 'shared'
 const privatePortfolio = portfolio && new URLSearchParams(location.search).get('workspace') === 'private'
+const demo = (portfolio && !privatePortfolio) || (shared && location.pathname === '/demo')
 if (privatePortfolio) {
   window.addEventListener('pageshow', event => {
     if (event.persisted) location.reload()
@@ -83,7 +84,7 @@ function StarBadge() {
 }
 
 async function request(url, data) {
-  if (portfolio && !privatePortfolio) return portfolioRequest(url, data)
+  if (demo) return portfolioRequest(url, data)
   const options = data === undefined ? undefined : {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
   }
@@ -379,12 +380,12 @@ function App() {
     <header className="top-bar">
       <div className="top-content">
         <div className="brand"><span className="brand-mark"><BriefcaseBusiness size={20} /></span><span>{t('Job Search')}</span></div>
-        <div className="top-actions"><span className="local-label"><ShieldCheck size={15} /> {t(privatePortfolio || shared ? 'Private workspace' : portfolio ? 'Portfolio demo' : 'Local workspace')}</span>
-          {privatePortfolio || shared ? <form action={shared ? '/auth/logout' : '/private/logout'} method="post">
+        <div className="top-actions"><span className="local-label"><ShieldCheck size={15} /> {t(demo ? 'Portfolio demo' : privatePortfolio || shared ? 'Private workspace' : 'Local workspace')}</span>
+          {demo ? <Button asChild variant="outline" size="sm" className="account-action">
+            <a href={shared ? '/entrar' : '/private/enter'}>{t(shared ? 'Sign in' : 'Owner sign-in')}</a>
+          </Button> : (privatePortfolio || shared) && <form action={shared ? '/auth/logout' : '/private/logout'} method="post">
             <Button type="submit" variant="outline" size="sm" className="account-action"><LogOut aria-hidden="true" />{t('Sign out')}</Button>
-          </form> : portfolio && <Button asChild variant="outline" size="sm" className="account-action">
-            <a href="/private/enter">{t('Owner sign-in')}</a>
-          </Button>}
+          </form>}
           <select className="language-select" aria-label={t('Language')} value={language} onChange={event => {
             localStorage.setItem(languageKey, event.target.value)
             setLanguage(event.target.value)
@@ -396,7 +397,7 @@ function App() {
       </div>
     </header>
     <main className="workspace">
-      <div className="page-title"><h1>{t('Application tracker')}</h1><p>{t(portfolio && !privatePortfolio ? 'Explore sample applications, documents, and recruiter updates. Changes stay in this browser.' : 'Documents, submissions, and recruiter updates.')}</p></div>
+      <div className="page-title"><h1>{t('Application tracker')}</h1><p>{t(demo ? 'Explore sample applications, documents, and recruiter updates. Changes stay in this browser.' : 'Documents, submissions, and recruiter updates.')}</p></div>
       <Stats jobs={jobs || []} onFilter={setFilter} />
       {notice && <p role="status" className="notice"><Check size={15} /> {t(notice)}</p>}
       {error && !modal && <p role="alert" className="error">{t(error)}</p>}
