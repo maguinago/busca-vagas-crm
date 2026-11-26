@@ -3,6 +3,7 @@ dist/
 shared-dist/
 portfolio-dist/
 .wrangler/
+supabase/.temp/
 .env*
 .dev.vars*
 **/candidaturas.json
