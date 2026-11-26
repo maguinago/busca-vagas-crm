@@ -1,9 +1,10 @@
 import { useContext, useEffect, useMemo, useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import { DropdownMenu } from 'radix-ui'
 import {
   Archive, ArchiveRestore, ArrowUpRight, BriefcaseBusiness, CalendarDays, Check,
   ChevronRight, ClipboardList, Clock3, ExternalLink, FileText, History, Inbox,
-  Link2, ListFilter, LogOut, Mail, Plus, RefreshCw, Search, ShieldCheck, Star,
+  ListFilter, LogOut, Mail, Plus, RefreshCw, Search, Settings, ShieldCheck, Star,
 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -44,6 +45,15 @@ const portfolio = import.meta.env.MODE === 'portfolio'
 const shared = import.meta.env.MODE === 'shared'
 const privatePortfolio = portfolio && new URLSearchParams(location.search).get('workspace') === 'private'
 const demo = (portfolio && !privatePortfolio) || (shared && location.pathname === '/demo')
+const themeKey = 'labuta-appearance'
+const systemTheme = matchMedia('(prefers-color-scheme: dark)')
+const themes = ['system', 'light', 'dark']
+const savedTheme = localStorage.getItem(themeKey)
+const initialTheme = themes.includes(savedTheme) ? savedTheme : 'system'
+function applyTheme(theme) {
+  document.documentElement.dataset.theme = theme === 'system' ? (systemTheme.matches ? 'dark' : 'light') : theme
+}
+applyTheme(initialTheme)
 if (privatePortfolio) {
   window.addEventListener('pageshow', event => {
     if (event.persisted) location.reload()
@@ -300,6 +310,14 @@ function FormModal({ modal, job, saving, error, onClose, onSave, caroline }) {
 }
 
 function App() {
+  const [theme, setTheme] = useState(initialTheme)
+  useEffect(() => {
+    applyTheme(theme)
+    if (theme !== 'system') return
+    const follow = () => applyTheme('system')
+    systemTheme.addEventListener('change', follow)
+    return () => systemTheme.removeEventListener('change', follow)
+  }, [theme])
   const [language, setLanguage] = useState(() => {
     const cookieLanguage = /(?:^|;\s*)crm-lang=(en|pt-BR)(?:;|$)/.exec(document.cookie)?.[1]
     const saved = cookieLanguage || localStorage.getItem(languageKey)
@@ -308,7 +326,6 @@ function App() {
   const t = text => translate(language, text)
   useEffect(() => {
     document.documentElement.lang = language
-    document.title = t('Job Search')
   }, [language])
   const [workspace, setWorkspace] = useState(null)
   const caroline = workspace === 'caroline'
@@ -340,29 +357,6 @@ function App() {
   }
 
   useEffect(() => { reload() }, [])
-
-  useEffect(() => {
-    if (!shared || !demo) return
-    const params = new URLSearchParams(location.search)
-    const link = params.get('utm_content')
-    if (params.get('utm_campaign') !== 'labuta-portfolio' || !/^[0-9a-f-]{36}$/.test(link || '')) return
-    let started = false
-    const record = async () => {
-      if (started || document.visibilityState !== 'visible') return
-      started = true
-      try {
-        const key = 'labuta-share:' + link
-        if (sessionStorage.getItem(key)) return
-        const response = await fetch('/api/share-visit?id=' + encodeURIComponent(link), { method: 'POST' })
-        if (response.ok) sessionStorage.setItem(key, '1')
-      } catch {
-        // Attribution is optional for visitors.
-      }
-    }
-    document.addEventListener('visibilitychange', record)
-    record()
-    return () => document.removeEventListener('visibilitychange', record)
-  }, [])
 
   const visible = useMemo(() => (jobs || []).filter(job => {
     if (job.archived !== (filter === 'Archive')) return false
@@ -402,19 +396,36 @@ function App() {
   return <LocaleContext.Provider value={{ language, t }}>
     <header className="top-bar">
       <div className="top-content">
-        <div className="brand"><span className="brand-mark"><BriefcaseBusiness size={20} /></span><span>{t('Job Search')}</span></div>
+        <div className="brand"><img className="brand-mark" src="/favicon.svg" alt="" /><span>Labuta Job Search</span></div>
         <div className="top-actions"><span className="local-label"><ShieldCheck size={15} /> {t(demo ? 'Portfolio demo' : privatePortfolio || shared ? 'Private workspace' : 'Local workspace')}</span>
           {demo ? <Button asChild variant="outline" size="sm" className="account-action">
             <a href={shared ? '/login' : '/private/enter'}>{t(shared ? 'Sign in' : 'Owner sign-in')}</a>
           </Button> : (privatePortfolio || shared) && <form action={shared ? '/auth/logout' : '/private/logout'} method="post">
             <Button type="submit" variant="outline" size="sm" className="account-action"><LogOut aria-hidden="true" />{t('Sign out')}</Button>
           </form>}
-          {shared && !demo && <Button asChild variant="ghost" size="icon">
-            <a href="/settings/gmail" aria-label={t('Gmail settings')} title={t('Gmail settings')}><Mail size={17} /></a>
-          </Button>}
-          {shared && !demo && <Button asChild variant="ghost" size="icon">
-            <a href="/settings/share-links" aria-label={t('Share links')} title={t('Share links')}><Link2 size={17} /></a>
-          </Button>}
+          <DropdownMenu.Root modal={false}>
+            <DropdownMenu.Trigger asChild>
+              <Button variant="ghost" size="icon" aria-label={t('Settings')} title={t('Settings')}><Settings size={17} /></Button>
+            </DropdownMenu.Trigger>
+            <DropdownMenu.Portal>
+              <DropdownMenu.Content align="end" sideOffset={8} className="z-50 min-w-40 rounded-md border border-border bg-card p-1 text-sm text-foreground shadow-lg">
+                {shared && !demo && <DropdownMenu.Item asChild className="flex cursor-pointer items-center gap-2 rounded px-3 py-2 outline-none data-highlighted:bg-accent">
+                  <a href="/settings/gmail"><Mail size={16} aria-hidden="true" />{t('Gmail settings')}</a>
+                </DropdownMenu.Item>}
+                <DropdownMenu.Label className="px-3 py-1.5 text-xs font-medium text-muted-foreground">{t('Appearance')}</DropdownMenu.Label>
+                <DropdownMenu.RadioGroup value={theme} onValueChange={value => {
+                  localStorage.setItem(themeKey, value)
+                  if (shared) document.cookie = `crm-theme=${value}; Path=/; Secure; SameSite=Lax; Max-Age=31536000`
+                  setTheme(value)
+                }}>
+                  {themes.map((value, index) => <DropdownMenu.RadioItem key={value} value={value} className="flex cursor-pointer items-center gap-2 rounded px-3 py-2 outline-none data-highlighted:bg-accent">
+                    <span className="inline-flex size-4"><DropdownMenu.ItemIndicator><Check size={16} aria-hidden="true" /></DropdownMenu.ItemIndicator></span>
+                    {t(['System', 'Light', 'Dark'][index])}
+                  </DropdownMenu.RadioItem>)}
+                </DropdownMenu.RadioGroup>
+              </DropdownMenu.Content>
+            </DropdownMenu.Portal>
+          </DropdownMenu.Root>
           <select className="language-select" aria-label={t('Language')} value={language} onChange={event => {
             localStorage.setItem(languageKey, event.target.value)
             if (shared) document.cookie = `crm-lang=${event.target.value}; Path=/; Secure; SameSite=Lax; Max-Age=31536000`

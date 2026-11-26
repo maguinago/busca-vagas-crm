@@ -39,6 +39,16 @@ Os principais estados são `shortlisted`, `prepared`, `submitted`, `action_requi
 
 O comando `documento` aceita `resume`, `cover`, `formletter` ou `email`. Ele retorna `name` e `url`. Inclua ambos no tipo correspondente em `files` e salve o registro atualizado. O documento só ficará vinculado na interface depois dessa atualização. Os arquivos devem estar em `Resultados` e ter até 12 MiB. Formatos disponíveis incluem PDF e texto.
 
+## Respostas por e-mail
+
+Quando Caroline conectar o Gmail em Labuta, o agente pode procurar mensagens associadas a uma candidatura. O acesso de escrita permite criar um rascunho na conversa original para Caroline revisar no Gmail.
+
+```sh
+node /projeto/Referencias/Ferramentas/vm-crm-client.mjs emails ID-DA-VAGA
+node /projeto/Referencias/Ferramentas/vm-crm-client.mjs mensagem ID-DA-VAGA ID-DA-MENSAGEM
+node /projeto/Referencias/Ferramentas/vm-crm-client.mjs rascunho ID-DA-VAGA ID-DA-MENSAGEM /tmp/resposta.txt
+```
+
 ## implantação
 
 Inicie `crm-writer.compose.yaml` com `CRM_WORKER_ORIGIN` e `CRM_VM_TOKEN_FILE`. O arquivo da credencial deve estar fora do volume do projeto e ser legível pelo gateway executado como usuário 1000. O socket `/egresso/crm.sock` é acessível para a mesma identidade no container do agente. Nenhuma porta é publicada. A rota do Worker precisa estar disponível antes de fazer verificação com uma candidatura sintética.

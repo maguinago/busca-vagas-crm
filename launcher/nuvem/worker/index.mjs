@@ -2,9 +2,8 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { googleClientId, googleEmail } from './google.mjs';
 import { adaptCarolineRequest } from '../../../dashboard/src/caroline.js';
 import { cloudEnabled, cloudRequest } from './supabase.mjs';
-import { gmailPage } from './gmail.mjs';
-import { recordShareVisit, sharePage } from './share.mjs';
-import { localeFor, languageCookie, cookieValue } from './locale.mjs';
+import { agentGmail, gmailPage } from './gmail.mjs';
+import { localeFor, languageCookie, cookieValue, pageTheme, pageThemeStyles } from './locale.mjs';
 
 const readPaths = new Set(['/', '/interface.js', '/api/candidaturas', '/documento']);
 const sessionSeconds = 8 * 60 * 60;
@@ -67,8 +66,8 @@ function loginPage(request, failure = '', clientId = '', origin = '') {
   const google = clientId ? `<script src="https://accounts.google.com/gsi/client" async></script>
 <div id="g_id_onload" data-client_id="${clientId}" data-login_uri="${origin}/auth/google" data-ux_mode="redirect" data-auto_prompt="false"></div>
 <div class="g_id_signin" data-type="standard" data-text="signin_with" data-locale="${lang}"></div>` : '';
-  return message(200, `<!doctype html><html lang="${lang}"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>${copy.title} · Labuta</title>
+  return message(200, `<!doctype html><html lang="${lang}" data-theme="${pageTheme(request)}"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Labuta</title><link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <style>
   :root{font:16px/1.45 system-ui,sans-serif;background:#f0f4f3;color:#132630;color-scheme:light}
   body{margin:0;padding:24px;min-height:100vh;min-height:100svh;display:grid;place-items:center;box-sizing:border-box}
@@ -78,6 +77,7 @@ function loginPage(request, failure = '', clientId = '', origin = '') {
   button{color:white;background:#155a50;border-color:#155a50;cursor:pointer}p{margin:0 0 16px;color:#982a27}.g_id_signin{margin-bottom:18px}
   .visitor{display:block;margin-top:14px;padding:10px;border:1px solid #b8c9c5;border-radius:6px;text-align:center;color:#155a50;text-decoration:none}
   nav{display:flex;justify-content:flex-end;gap:14px;margin-bottom:18px;font-size:.875rem}nav a{color:#155a50}
+  ${pageThemeStyles}
 </style>
 <main><nav aria-label="${en ? 'Language' : 'Idioma'}"><a href="/login?lang=en" lang="en"${en ? ' aria-current="true"' : ''}>English</a><a href="/login?lang=pt-BR" lang="pt-BR"${en ? '' : ' aria-current="true"'}>Português</a></nav>
 <h1>Labuta</h1>${error ? `<p role="alert">${error}</p>` : ''}${google}
@@ -87,7 +87,7 @@ function loginPage(request, failure = '', clientId = '', origin = '') {
   <button type="submit">${copy.title}</button>
 </form><a class="visitor" href="/demo">${copy.demo}</a></main></html>`, {
     'Content-Type': 'text/html; charset=utf-8',
-    'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline' https://accounts.google.com/gsi/style; script-src https://accounts.google.com/gsi/client; frame-src https://accounts.google.com/gsi/; connect-src https://accounts.google.com/gsi/; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+    'Content-Security-Policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline' https://accounts.google.com/gsi/style; script-src https://accounts.google.com/gsi/client; frame-src https://accounts.google.com/gsi/; connect-src https://accounts.google.com/gsi/; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
     'Referrer-Policy': 'same-origin',
     'X-Content-Type-Options': 'nosniff',
     'Set-Cookie': languageCookie(lang),
@@ -109,7 +109,10 @@ export default {
       if (!url.pathname.includes('/documents/') && Number(request.headers.get('Content-Length')) > 2_000_000) {
         return message(413, 'Dados acima do tamanho permitido.');
       }
-      return cloudRequest(request, env, owner ? 'owner' : 'candidate', url.pathname.slice(internal[0].length), true);
+      const account = owner ? 'owner' : 'candidate';
+      const path = url.pathname.slice(internal[0].length);
+      if (/^\/[\w-]+\/gmail(?:\/|$)/.test(path)) return agentGmail(request, env, account, path);
+      return cloudRequest(request, env, account, path, true);
     }
     const googleId = googleClientId(env);
     if (url.pathname === '/__bridge' || url.pathname === '/__bridge/owner') {
@@ -150,7 +153,6 @@ export default {
       });
     }
     const account = signedInAccount(request, env);
-    if (url.pathname === '/api/share-visit') return recordShareVisit(request, env, account);
     if (request.method === 'GET' && url.pathname === '/entrar') return message(308, null, { Location: '/login' + url.search });
     if (request.method === 'GET' && url.pathname === '/login') {
       return account ? message(303, null, { Location: '/' }) : loginPage(request, '', googleId, url.origin);
@@ -166,13 +168,13 @@ export default {
         return message(503, 'Demonstração indisponível.');
       }
     }
-    if (env.ASSETS && request.method === 'GET' && (url.pathname === '/demo' || url.pathname.startsWith('/assets/'))) {
+    if (env.ASSETS && request.method === 'GET' && (url.pathname === '/demo' || url.pathname === '/favicon.svg' || url.pathname.startsWith('/assets/'))) {
       return serveAssets(request, env, url.pathname === '/demo');
     }
     if (!account && request.method === 'GET' && url.pathname === '/') {
       return message(303, null, { Location: '/login' });
     }
-    if (!account && request.method === 'GET' && ['/settings/gmail', '/settings/share-links', '/auth/gmail/callback'].includes(url.pathname)) {
+    if (!account && request.method === 'GET' && ['/settings/gmail', '/auth/gmail/callback'].includes(url.pathname)) {
       return message(303, null, { Location: '/login' });
     }
     if (!account) {
@@ -184,7 +186,6 @@ export default {
     if (url.pathname === '/settings/gmail' || url.pathname === '/auth/gmail/callback') {
       return gmailPage(request, env, account, cookieValue(request, cookieName));
     }
-    if (url.pathname === '/settings/share-links') return sharePage(request, env, account);
     if (env.ASSETS && request.method === 'GET' && url.pathname === '/') {
       return serveAssets(request, env);
     }

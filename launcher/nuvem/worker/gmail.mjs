@@ -1,6 +1,6 @@
 import { createHmac, randomBytes, createHash, timingSafeEqual } from 'node:crypto';
 import { client } from './supabase.mjs';
-import { cookieValue, localeFor } from './locale.mjs';
+import { cookieValue, localeFor, pageTheme, pageThemeStyles } from './locale.mjs';
 
 const oauth = 'https://oauth2.googleapis.com';
 const mailboxApi = 'https://gmail.googleapis.com/gmail/v1/users/me';
@@ -68,20 +68,20 @@ function form(action, body, text) {
   return `<form method="post" action="${settings}"><input type="hidden" name="action" value="${action}">${body}<button>${text}</button></form>`;
 }
 
-function render(language, contents, status = 200) {
+function render(language, contents, status = 200, theme = 'system') {
   const t = copy[language];
-  return new Response(`<!doctype html><html lang="${language}"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>${t.title} · Labuta</title>
+  return new Response(`<!doctype html><html lang="${language}" data-theme="${theme}"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Labuta</title><link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <style>:root{font:16px/1.55 system-ui;color:#152b35;background:#f0f4f3}body{margin:0;padding:24px}
 main{max-width:680px;margin:auto;padding:24px;background:white;border:1px solid #cbd8d4;border-radius:12px}
 a{color:#155a50}form,section{margin:16px 0}label{display:block;margin:8px 0}
 input:not([type=checkbox]),select,textarea{display:block;width:100%;box-sizing:border-box;padding:8px;font:inherit}
 button{background:#155a50;color:white;border:0;border-radius:6px;padding:9px 12px;font:inherit;cursor:pointer}
-li{margin:7px 0}small{display:block}h1{margin-bottom:12px}</style>
+li{margin:7px 0}small{display:block}h1{margin-bottom:12px}${pageThemeStyles}</style>
 <main><a href="/">${t.back}</a><h1>${t.title}</h1>${contents}</main></html>`, { status, headers: {
     'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'same-origin',
     'X-Content-Type-Options': 'nosniff',
-    'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://accounts.google.com; frame-ancestors 'none'; base-uri 'none'",
+    'Content-Security-Policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self' https://accounts.google.com; frame-ancestors 'none'; base-uri 'none'",
   } });
 }
 
@@ -199,8 +199,10 @@ async function connect(request, env, db, session, mailbox) {
   return redirect(settings, stateCookie('', 0));
 }
 
-async function applications(db) {
-  const response = await db.request('/rest/v1/crm_applications?is_demo=eq.false&select=source_id,record&limit=500');
+async function applications(db, id) {
+  const params = new URLSearchParams({ is_demo: 'eq.false', select: 'source_id,record', limit: id ? '1' : '500' });
+  if (id) params.set('source_id', 'eq.' + id);
+  const response = await db.request('/rest/v1/crm_applications?' + params);
   if (!response.ok) throw new GmailError('failure');
   return response.json();
 }
@@ -219,7 +221,7 @@ async function matchingMail(token, job) {
   }));
 }
 
-function prepareDraft(data) {
+function prepareDraft(data, replyToId) {
   const to = data.get('to')?.trim();
   const subject = data.get('subject')?.trim();
   const body = data.get('body');
@@ -230,10 +232,85 @@ function prepareDraft(data) {
     parts[parts.length - 1] += character;
     return parts;
   }, []).map(part => '=?UTF-8?B?' + Buffer.from(part).toString('base64') + '?=').join('\r\n ');
-  const message = [`To: ${to}`, 'Subject: ' + encodedSubject, 'MIME-Version: 1.0',
+  const threadHeaders = replyToId ? ['In-Reply-To: ' + replyToId, 'References: ' + replyToId] : [];
+  const message = [`To: ${to}`, 'Subject: ' + encodedSubject, ...threadHeaders, 'MIME-Version: 1.0',
     'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', '',
     Buffer.from(body.replace(/\r?\n/g, '\r\n')).toString('base64').match(/.{1,76}/g).join('\r\n')].join('\r\n');
   return Buffer.from(message).toString('base64url');
+}
+
+function configured(env) {
+  return env.GMAIL_CLIENT_ID && env.GMAIL_CLIENT_SECRET && env.CRM_SESSION_SECRET &&
+    /^[\w-]{43}$/.test(env.GMAIL_ENCRYPTION_KEY || '');
+}
+
+async function mailboxToken(env, db, saved) {
+  const refresh = await unseal(env, db.owner, saved.encrypted_refresh);
+  return (await tokens(env, { grant_type: 'refresh_token', refresh_token: refresh }, 'reconnect')).access_token;
+}
+
+function plainMessage(message) {
+  const parts = [message.payload];
+  while (parts.length) {
+    const part = parts.shift();
+    if (!part) continue;
+    if (part.mimeType === 'text/plain' && !part.filename && part.body?.data) {
+      return Buffer.from(part.body.data, 'base64url').toString('utf8').slice(0, 12000);
+    }
+    parts.push(...(part.parts || []));
+  }
+  return (message.snippet || '').slice(0, 12000);
+}
+
+export async function agentGmail(request, env, account, path) {
+  const [, id, action, messageId] = /^\/([\w-]{1,128})\/gmail\/(messages|drafts)(?:\/([\w-]{1,128}))?$/.exec(path) || [];
+  const json = (value, status = 200) => Response.json(value, { status, headers: { 'Cache-Control': 'no-store' } });
+  const draft = action === 'drafts' && request.method === 'POST' && !messageId;
+  if (!id || (!draft && (action !== 'messages' || request.method !== 'GET'))) {
+    return json({ error: 'Gmail operation unavailable.' }, 404);
+  }
+  if (!configured(env)) return json({ error: 'Gmail is not configured.' }, 503);
+  try {
+    const db = await client(env, account);
+    const [job] = await applications(db, id);
+    if (!job) return json({ error: 'Application not found.' }, 404);
+    const saved = await connection(db);
+    if (!saved) return json({ error: 'Connect Gmail in this workspace first.' }, 409);
+    if (draft && saved.access_mode !== 'write') return json({ error: 'Gmail write access is required for drafts.' }, 403);
+    let input;
+    if (draft) {
+      if (!request.headers.get('Content-Type')?.startsWith('application/json') ||
+          Number(request.headers.get('Content-Length')) > 48000) return json({ error: 'Invalid draft request.' }, 400);
+      const raw = await request.text();
+      if (raw.length > 48000) return json({ error: 'Invalid draft request.' }, 400);
+      input = JSON.parse(raw);
+      if (typeof input?.body !== 'string' || !input.body.trim() || input.body.length > 12000 ||
+          typeof input.messageId !== 'string' || !/^[\w-]{1,128}$/.test(input.messageId)) {
+        return json({ error: 'A message ID and reply text are required.' }, 400);
+      }
+    }
+    const token = await mailboxToken(env, db, saved);
+    const messages = await matchingMail(token, job.record);
+    const selectedId = draft ? input.messageId : messageId;
+    if (!selectedId) return json({ accessMode: saved.access_mode, messages });
+    const selected = messages.find(item => item.id === selectedId);
+    if (!selected) return json({ error: 'Message not found among the results for this application.' }, 404);
+    const original = await gmail(token, '/messages/' + encodeURIComponent(selected.id) + '?format=full');
+    if (!draft) return json({ ...selected, body: plainMessage(original) });
+    const headers = Object.fromEntries((original.payload?.headers || []).map(header => [header.name.toLowerCase(), header.value]));
+    const sender = headers['reply-to'] || headers.from || '';
+    const to = /<([^<>]+)>\s*$/.exec(sender)?.[1] || sender;
+    const replyToId = headers['message-id']?.trim();
+    if (!replyToId || !/^<[^<>\s]+>$/.test(replyToId)) return json({ error: 'Original email has no valid Message-ID.' }, 422);
+    const subject = /^re:/i.test(headers.subject || '') ? headers.subject : 'Re: ' + (headers.subject || job.record.role);
+    const raw = prepareDraft(new Map([['to', to], ['subject', subject], ['body', input.body]]), replyToId);
+    const created = await gmail(token, '/drafts', { message: { raw, threadId: selected.threadId } });
+    return json({ draftId: created.id, threadId: selected.threadId }, 201);
+  } catch (error) {
+    if (error instanceof GmailError && error.message === 'reconnect') return json({ error: 'Reconnect Gmail in this workspace.' }, 409);
+    if (error instanceof SyntaxError) return json({ error: 'Invalid draft request.' }, 400);
+    return json({ error: 'Gmail could not complete this request.' }, 502);
+  }
 }
 
 function workspaceContents(t, saved, jobs, notice, matches, application, draft) {
@@ -264,9 +341,8 @@ export async function gmailPage(request, env, account, session) {
   const language = localeFor(request);
   const t = copy[language];
   const url = new URL(request.url);
-  const ready = env.GMAIL_CLIENT_ID && env.GMAIL_CLIENT_SECRET && env.CRM_SESSION_SECRET &&
-    /^[\w-]{43}$/.test(env.GMAIL_ENCRYPTION_KEY || '');
-  if (!ready) return render(language, `<p>${t.unavailable}</p>`, 503);
+  const view = (html, status) => render(language, html, status, pageTheme(request));
+  if (!configured(env)) return view(`<p>${t.unavailable}</p>`, 503);
   const mailbox = (account === 'owner' ? env.CRM_OWNER_EMAIL : env.CRM_EMAIL)?.toLowerCase();
   try {
     const db = await client(env, account);
@@ -283,15 +359,15 @@ export async function gmailPage(request, env, account, session) {
     if (request.method === 'POST') {
       if (request.headers.get('Origin') !== url.origin ||
           !request.headers.get('Content-Type')?.startsWith('application/x-www-form-urlencoded') ||
-          Number(request.headers.get('Content-Length')) > 48000) return render(language, t.failure, 403);
+          Number(request.headers.get('Content-Length')) > 48000) return view(t.failure, 403);
       const raw = await request.text();
-      if (raw.length > 48000) return render(language, t.failure, 413);
+      if (raw.length > 48000) return view(t.failure, 413);
       data = new URLSearchParams(raw);
-    } else if (request.method !== 'GET') return render(language, t.failure, 405);
+    } else if (request.method !== 'GET') return view(t.failure, 405);
     const action = data?.get('action');
     if (!saved) {
       if (['read', 'write'].includes(action) && request.method === 'POST') return begin(env, session, action, mailbox);
-      return render(language, `${alert}<p>${t.disconnected}</p>${form('read', '', t.read)}
+      return view(`${alert}<p>${t.disconnected}</p>${form('read', '', t.read)}
 <p>${t.writeDetails}</p>${form('write', '', t.write)}`);
     }
     if (action === 'disconnect') {
@@ -303,9 +379,8 @@ export async function gmailPage(request, env, account, session) {
     }
     const jobs = await applications(db);
     if (action) {
-      if (action !== 'search' && saved.access_mode !== 'write') return render(language, t.failure, 403);
-      const refresh = await unseal(env, db.owner, saved.encrypted_refresh);
-      const token = (await tokens(env, { grant_type: 'refresh_token', refresh_token: refresh }, 'reconnect')).access_token;
+      if (action !== 'search' && saved.access_mode !== 'write') return view(t.failure, 403);
+      const token = await mailboxToken(env, db, saved);
       application = data.get('application');
       if (action === 'search' || action === 'archive') {
         matches = await matchingMail(token, jobs.find(job => job.source_id === application)?.record);
@@ -332,11 +407,11 @@ export async function gmailPage(request, env, account, session) {
         notice = t.sent;
       }
     }
-    return render(language, workspaceContents(t, saved, jobs, notice, matches, application, draft));
+    return view(workspaceContents(t, saved, jobs, notice, matches, application, draft));
   } catch (error) {
     const reason = error instanceof GmailError && Object.hasOwn(t, error.message) ? error.message : 'failure';
     if (url.pathname === callback) return redirect(settings + '?issue=' + reason, stateCookie('', 0));
     const text = t[reason];
-    return render(language, `<p role="alert">${text}</p><p><a href="${settings}">${t.title}</a></p>`, 400);
+    return view(`<p role="alert">${text}</p><p><a href="${settings}">${t.title}</a></p>`, 400);
   }
 }

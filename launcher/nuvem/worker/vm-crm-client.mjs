@@ -42,6 +42,18 @@ async function documentFile(input) {
 
 async function run() {
   if (action === 'listar' && !first) return request('GET', base);
+  if (action === 'emails' && idPattern.test(first || '') && !second) return request('GET', `${base}/${first}/gmail/messages`);
+  if (action === 'mensagem' && idPattern.test(first || '') && idPattern.test(second || '') && !third) {
+    return request('GET', `${base}/${first}/gmail/messages/${second}`);
+  }
+  if (action === 'rascunho' && idPattern.test(first || '') && idPattern.test(second || '') && third) {
+    const info = await stat(third);
+    if (!info.isFile() || info.size > 48000) throw new Error('Escolha um arquivo de resposta de texto.');
+    const body = await readFile(third, 'utf8');
+    return request('POST', `${base}/${first}/gmail/drafts`, JSON.stringify({ messageId: second, body }), {
+      'Content-Type': 'application/json',
+    });
+  }
   if (action === 'salvar' && first && !second) {
     const input = await readFile(first, 'utf8');
     const record = JSON.parse(input);
@@ -55,7 +67,7 @@ async function run() {
     });
   }
   if (action === 'limpar-teste' && /^vm-smoke-[0-9a-f-]{36}$/.test(first || '') && !second) return request('DELETE', `${base}/${first}`);
-  throw new Error('Use listar, salvar <registro.json> ou documento <id> <tipo> <arquivo>.');
+  throw new Error('Use listar, salvar, documento, emails, mensagem ou rascunho.');
 }
 
 run().then(result => console.log(JSON.stringify(result))).catch(error => {

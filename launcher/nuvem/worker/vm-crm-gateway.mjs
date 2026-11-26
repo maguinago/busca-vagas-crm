@@ -7,6 +7,8 @@ const token = readFileSync('/run/secrets/crm_vm_token', 'utf8').trim();
 const base = '/internal/vm/crm';
 const recordPath = /^\/internal\/vm\/crm\/[\w-]{1,128}$/;
 const documentPath = /^\/internal\/vm\/crm\/[\w-]{1,128}\/documents\/(?:resume|cover|formletter|email)$/;
+const gmailMessages = /^\/internal\/vm\/crm\/[\w-]{1,128}\/gmail\/messages(?:\/[\w-]{1,128})?$/;
+const gmailDrafts = /^\/internal\/vm\/crm\/[\w-]{1,128}\/gmail\/drafts$/;
 const syntheticPath = /^\/internal\/vm\/crm\/vm-smoke-[0-9a-f-]{36}$/;
 const maxDocumentBytes = 12 * 1024 * 1024;
 
@@ -22,15 +24,17 @@ const service = createServer(async (req, res) => {
   const listing = req.method === 'GET' && path === base;
   const record = req.method === 'PUT' && recordPath.test(path);
   const document = req.method === 'PUT' && documentPath.test(path);
+  const mailRead = req.method === 'GET' && gmailMessages.test(path);
+  const draft = req.method === 'POST' && gmailDrafts.test(path);
   // Regular records are archived with an upsert. Deletion is reserved for smoke-test cleanup.
   const cleanup = req.method === 'DELETE' && syntheticPath.test(path);
-  if (!listing && !record && !document && !cleanup) return fail(res, 404, 'Operação indisponível.');
+  if (!listing && !record && !document && !cleanup && !mailRead && !draft) return fail(res, 404, 'Operação indisponível.');
   const headers = new Headers({ Authorization: `Bearer ${token}` });
   let body;
-  if (record || document) {
-    const limit = document ? maxDocumentBytes : 80_000;
+  if (record || document || draft) {
+    const limit = document ? maxDocumentBytes : draft ? 48000 : 80_000;
     const contentType = req.headers['content-type']?.split(';', 1)[0];
-    if (record && contentType !== 'application/json' || document && !['application/pdf', 'text/plain'].includes(contentType)) {
+    if ((record || draft) && contentType !== 'application/json' || document && !['application/pdf', 'text/plain'].includes(contentType)) {
       return fail(res, 415, 'Formato indisponível.');
     }
     if (document && (!req.headers['x-crm-filename'] || req.headers['x-crm-filename'].length > 512)) return fail(res, 400, 'Nome do documento inválido.');
