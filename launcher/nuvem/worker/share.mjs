@@ -53,7 +53,7 @@ ${status !== 200 ? `<p role="alert">${t.error}</p>` : ''}
 ${rows ? `<ul>${rows}</ul>` : `<p>${t.empty}</p>`}</main></html>`, { status, headers: {
     'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store',
     'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
-    'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
+    'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin',
   } });
 }
 
