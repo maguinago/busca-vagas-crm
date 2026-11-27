@@ -126,6 +126,28 @@ function Stats({ jobs, onFilter }) {
   </section>
 }
 
+function DocumentPreview({ document: file }) {
+  const { t } = useContext(LocaleContext)
+  const [text, setText] = useState(null)
+  const [failed, setFailed] = useState(false)
+  const markdown = /\.md$/i.test(file.name)
+  useEffect(() => {
+    if (!markdown) return
+    const controller = new AbortController()
+    fetch(file.url, { signal: controller.signal })
+      .then(response => {
+        if (!response.ok || !response.headers.get('content-type')?.startsWith('text/')) throw new Error()
+        return response.text()
+      })
+      .then(setText)
+      .catch(error => { if (error.name !== 'AbortError') setFailed(true) })
+    return () => controller.abort()
+  }, [file.url, markdown])
+  return markdown
+    ? <pre className="preview-text" aria-label={t(file.label)} tabIndex={0}>{failed ? t('Unable to load document.') : text ?? t('Loading document…')}</pre>
+    : <iframe src={file.url} title={t(file.label)} className="preview-frame" />
+}
+
 function Documents({ job, onPreview }) {
   const { t } = useContext(LocaleContext)
   const docs = Object.values(job.files)
@@ -518,7 +540,7 @@ function App() {
     <Dialog open={Boolean(preview)} onOpenChange={open => !open && setPreview(null)}>
       {preview && <DialogContent closeLabel={t('Close')} className="preview-modal max-w-[calc(100%-1.5rem)] gap-3 sm:max-w-[min(1020px,calc(100%-2rem))]">
         <DialogHeader><DialogTitle>{t(preview.label)}</DialogTitle><DialogDescription>{preview.name}</DialogDescription></DialogHeader>
-        <iframe src={preview.url} title={t(preview.label)} className="preview-frame" />
+        <DocumentPreview key={preview.url} document={preview} />
         <div className="flex justify-end"><Button asChild variant="outline" size="sm"><a href={preview.url} target="_blank" rel="noreferrer"><ExternalLink size={14} /> {t('Open in new tab')}</a></Button></div>
       </DialogContent>}
     </Dialog>

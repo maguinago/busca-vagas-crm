@@ -197,14 +197,22 @@ export async function cloudRequest(request, env, account, relativePath, internal
     }
     const existing = (await rows(db, id))[0]?.record;
     if (!existing) throw new CloudError(404, 'Application not found.');
-    if (internal && kind === 'resume' && method === 'POST' && existing.files?.resume) {
-      const { revision, ats } = await request.json();
-      if (!validAts(ats) || typeof revision !== 'string') throw new CloudError(400, 'Invalid ATS metadata.');
+    if (internal && kind && method === 'POST') {
+      const { revision, ats, file } = await request.json();
       if (revision !== existing.revision) throw new CloudError(409, 'This application changed. Refresh and try again.');
-      const record = canonical(id, { ...existing, files: {
-        ...existing.files, resume: { ...existing.files.resume, ats },
-      } });
-      return json((await edit(db, id, existing, record)).files.resume);
+      const previous = existing.files?.[kind];
+      let metadata;
+      if (file && !previous && typeof file.name === 'string' && file.name.trim()) {
+        const object = await db.request('/storage/v1/object/authenticated/crm-documents/' + db.owner + '/' + id + '/' + kind, { method: 'HEAD' });
+        if (!object.ok) throw new CloudError(404, 'Upload the document before linking it.');
+        metadata = file;
+      } else if (kind === 'resume' && previous && validAts(ats)) {
+        metadata = { ...previous, ats };
+      } else {
+        throw new CloudError(400, 'Invalid document metadata.');
+      }
+      const record = canonical(id, { ...existing, files: { ...existing.files, [kind]: metadata } });
+      return json((await edit(db, id, existing, record)).files[kind]);
     }
     if (kind) return await document(request, db, id, kind, internal, existing);
     if (method === 'GET' && !events) return json(existing);
