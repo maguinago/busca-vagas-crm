@@ -139,7 +139,7 @@ function Documents({ job, onPreview }) {
             <span className="document-meta">{doc.usage && t(doc.usage) + ' · '}{doc.name.split('.').pop().toUpperCase()}</span>
           </span>
           {doc.ats && <Badge variant="outline" className="shrink-0"
-            title={`VeriWorkly ATS Engine · ${t('Parsing')} ${doc.ats.parsing}/100`}>{t('Local ATS')} {doc.ats.readiness}/100</Badge>}
+            title={`VeriWorkly ATS Engine · ${t('Parsing')} ${doc.ats.parsing}/100`}>ATS {doc.ats.readiness}/100</Badge>}
           <ChevronRight size={17} className="text-muted-foreground shrink-0" aria-hidden="true" />
         </>
         return doc.external

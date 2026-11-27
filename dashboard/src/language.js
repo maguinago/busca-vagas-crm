@@ -32,7 +32,6 @@ const portuguese = {
   "Application notes": "Observações",
   "Demo document": "Documento de exemplo",
   "Attached": "Anexado",
-  "Local ATS": "ATS local",
   "Parsing": "Leitura do documento",
   "No local documents on file.": "Nenhum documento registrado.",
   "Submitted information": "Informações enviadas",
