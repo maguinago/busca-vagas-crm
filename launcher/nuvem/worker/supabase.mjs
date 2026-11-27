@@ -72,6 +72,11 @@ async function rows(db, id) {
   return responseJson(await db.request(tablePath(db.owner, id)));
 }
 
+function validAts(ats) {
+  return ats && [ats.readiness, ats.parsing].every(score =>
+    Number.isFinite(score) && score >= 0 && score <= 100);
+}
+
 function canonical(id, data) {
   if (!data || typeof data !== 'object' || Array.isArray(data) ||
       data.id !== id || !states.has(data.status) ||
@@ -86,6 +91,9 @@ function canonical(id, data) {
       label: file.label, name: file.name, usage: file.usage, ats_score: file.ats_score,
       url: '/api/applications/' + id + '/documents/' + kind,
     };
+    if (kind === 'resume' && validAts(file.ats)) {
+      record.files[kind].ats = { readiness: file.ats.readiness, parsing: file.ats.parsing };
+    }
   }
   record.archived = Boolean(data.archived);
   record.starred = Boolean(data.starred);
@@ -189,6 +197,15 @@ export async function cloudRequest(request, env, account, relativePath, internal
     }
     const existing = (await rows(db, id))[0]?.record;
     if (!existing) throw new CloudError(404, 'Application not found.');
+    if (internal && kind === 'resume' && method === 'POST' && existing.files?.resume) {
+      const { revision, ats } = await request.json();
+      if (!validAts(ats) || typeof revision !== 'string') throw new CloudError(400, 'Invalid ATS metadata.');
+      if (revision !== existing.revision) throw new CloudError(409, 'This application changed. Refresh and try again.');
+      const record = canonical(id, { ...existing, files: {
+        ...existing.files, resume: { ...existing.files.resume, ats },
+      } });
+      return json((await edit(db, id, existing, record)).files.resume);
+    }
     if (kind) return await document(request, db, id, kind, internal, existing);
     if (method === 'GET' && !events) return json(existing);
     if (internal && method === 'DELETE' && !events) {
