@@ -130,9 +130,9 @@ function DocumentPreview({ document: file }) {
   const { t } = useContext(LocaleContext)
   const [text, setText] = useState(null)
   const [failed, setFailed] = useState(false)
-  const markdown = /\.md$/i.test(file.name)
+  const plainText = /\.(?:md|txt)$/i.test(file.name)
   useEffect(() => {
-    if (!markdown) return
+    if (!plainText) return
     const controller = new AbortController()
     fetch(file.url, { signal: controller.signal })
       .then(response => {
@@ -142,8 +142,8 @@ function DocumentPreview({ document: file }) {
       .then(setText)
       .catch(error => { if (error.name !== 'AbortError') setFailed(true) })
     return () => controller.abort()
-  }, [file.url, markdown])
-  return markdown
+  }, [file.url, plainText])
+  return plainText
     ? <pre className="preview-text" aria-label={t(file.label)} tabIndex={0}>{failed ? t('Unable to load document.') : text ?? t('Loading document…')}</pre>
     : <iframe src={file.url} title={t(file.label)} className="preview-frame" />
 }
