@@ -288,6 +288,126 @@ function plainMessage(message) {
   return (message.snippet || '').slice(0, 12000);
 }
 
+const ownerMessageId = /^[a-z0-9]{1,80}$/i;
+const outcomeNames = { negative: 'Negative', advance: 'Advance', attention: 'Attention' };
+
+async function applyOwnerLabels(token, entries, labelsOnly) {
+  const categories = ['label', 'receipt', ...Object.keys(outcomeNames)];
+  if (!entries || Array.isArray(entries) || typeof entries !== 'object' ||
+      Object.entries(entries).some(([key, ids]) => !categories.includes(key) ||
+        !Array.isArray(ids) || ids.length > 100 || ids.some(id => typeof id !== 'string' || !ownerMessageId.test(id)))) {
+    throw new SyntaxError('Invalid Gmail action manifest.');
+  }
+  const changes = new Map();
+  for (const key of categories) {
+    for (const id of new Set(entries[key] || [])) {
+      if (!changes.has(id)) changes.set(id, []);
+      changes.get(id).push(key);
+    }
+  }
+  const archive = actions => !labelsOnly && actions.some(key => key === 'receipt' || key === 'negative');
+  if (changes.size > 100 || [...changes.values()].some(actions =>
+    archive(actions) && actions.some(key => key === 'advance' || key === 'attention'))) {
+    throw new SyntaxError('Invalid Gmail action manifest.');
+  }
+  if (!changes.size) return [];
+  const list = async () => new Map(((await gmail(token, '/labels')).labels || [])
+    .map(label => [label.name.toLowerCase(), label]));
+  const known = await list();
+  async function getOrCreate(name) {
+    const key = name.toLowerCase();
+    if (!known.has(key)) {
+      try {
+        known.set(key, await gmail(token, '/labels', { name }));
+      } catch (error) {
+        const created = (await list()).get(key);
+        if (!created) throw error;
+        known.set(key, created);
+      }
+    }
+    return known.get(key);
+  }
+  const parent = await getOrCreate('Job search');
+  const names = Object.fromEntries(await Promise.all(Object.entries(outcomeNames)
+    .filter(([key]) => entries[key]?.length)
+    .map(async ([key, value]) => [key, (await getOrCreate(parent.name + '/' + value)).id])));
+  const groups = new Map();
+  for (const [id, actions] of changes) {
+    const signature = actions.join(',');
+    if (!groups.has(signature)) groups.set(signature, { actions, ids: [] });
+    groups.get(signature).ids.push(id);
+  }
+  for (const { ids, actions } of groups.values()) {
+    await gmail(token, '/messages/batchModify', {
+      ids,
+      addLabelIds: [parent.id, ...actions.filter(key => key in names).map(key => names[key])],
+      removeLabelIds: archive(actions) ? ['INBOX'] : [],
+    });
+  }
+  return [...changes].map(([id, actions]) => ({ id, actions }));
+}
+
+export async function ownerGmail(request, env) {
+  const json = (value, status = 200) => Response.json(value, { status, headers: { 'Cache-Control': 'no-store' } });
+  if (request.method !== 'POST') return json({ error: 'Method unavailable.' }, 405);
+  if (!configured(env)) return json({ error: 'Gmail is not configured.' }, 503);
+  try {
+    const raw = await request.text();
+    if (raw.length > 48000) throw new SyntaxError();
+    const input = JSON.parse(raw);
+    const action = input?.action;
+    if (!['status', 'search', 'read', 'labels', 'draft'].includes(action)) throw new SyntaxError();
+    const db = await client(env, 'owner');
+    const saved = await connection(db);
+    if (!saved || !env.CRM_OWNER_EMAIL || saved.mailbox?.toLowerCase() !== env.CRM_OWNER_EMAIL.toLowerCase()) {
+      return json({ error: 'Reconnect your personal Gmail in Labuta.' }, 409);
+    }
+    if ((action === 'labels' || action === 'draft') && saved.access_mode !== 'write') {
+      return json({ error: 'Enable Gmail write access in Labuta.' }, 403);
+    }
+    const token = await mailboxToken(env, db, saved);
+    if (action === 'status') {
+      const profile = await gmail(token, '/profile');
+      if (profile.emailAddress?.toLowerCase() !== saved.mailbox.toLowerCase()) {
+        return json({ error: 'Reconnect your personal Gmail in Labuta.' }, 409);
+      }
+      return json({ emailAddress: profile.emailAddress, accessMode: saved.access_mode });
+    }
+    if (action === 'search') {
+      if (typeof input.query !== 'string' || !input.query.trim() || input.query.length > 3000 ||
+          !Number.isInteger(input.limit) || input.limit < 1 || input.limit > 40 ||
+          (input.pageToken !== undefined && (typeof input.pageToken !== 'string' || input.pageToken.length > 512))) {
+        throw new SyntaxError();
+      }
+      const params = new URLSearchParams({ q: input.query, maxResults: String(input.limit) });
+      if (input.pageToken) params.set('pageToken', input.pageToken);
+      const listing = await gmail(token, '/messages?' + params);
+      const fields = new URLSearchParams([['format', 'metadata'], ['metadataHeaders', 'From'], ['metadataHeaders', 'Subject']]);
+      const messages = await Promise.all((listing.messages || []).map(({ id }) =>
+        gmail(token, '/messages/' + encodeURIComponent(id) + '?' + fields)));
+      return json({ messages, nextPageToken: listing.nextPageToken || null });
+    }
+    if (action === 'read') {
+      if (typeof input.id !== 'string' || !ownerMessageId.test(input.id)) throw new SyntaxError();
+      return json(await gmail(token, '/messages/' + input.id + '?format=full&fields=id,threadId,internalDate,snippet,payload'));
+    }
+    if (action === 'labels') return json(await applyOwnerLabels(token, input.entries, input.labelsOnly === true));
+    const fields = input.fields;
+    if (!fields || ['to', 'subject', 'body'].some(key => typeof fields[key] !== 'string' || !fields[key].trim())) {
+      throw new SyntaxError();
+    }
+    const rawDraft = prepareDraft(new Map(Object.entries(fields)));
+    const draft = await gmail(token, '/drafts', { message: { raw: rawDraft } });
+    return json({ draft_id: draft.id }, 201);
+  } catch (error) {
+    if (error instanceof SyntaxError) return json({ error: 'Invalid Gmail request.' }, 400);
+    if (error instanceof GmailError && error.message === 'reconnect') {
+      return json({ error: 'Reconnect Gmail in Labuta.' }, 409);
+    }
+    return json({ error: 'Gmail could not complete this request.' }, 502);
+  }
+}
+
 export async function agentGmail(request, env, account, path) {
   const [, id, action, messageId] = /^\/([\w-]{1,128})\/gmail\/(messages|drafts)(?:\/([\w-]{1,128}))?$/.exec(path) || [];
   const json = (value, status = 200) => Response.json(value, { status, headers: { 'Cache-Control': 'no-store' } });

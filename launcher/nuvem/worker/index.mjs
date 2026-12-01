@@ -2,7 +2,7 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { googleClientId, googleEmail } from './google.mjs';
 import { adaptCarolineRequest } from '../../../dashboard/src/caroline.js';
 import { cloudEnabled, cloudRequest } from './supabase.mjs';
-import { agentGmail, gmailPage, labelGmailEvent } from './gmail.mjs';
+import { agentGmail, gmailPage, labelGmailEvent, ownerGmail } from './gmail.mjs';
 import { localeFor, languageCookie, cookieValue, pageTheme, pageThemeStyles } from './locale.mjs';
 
 const readPaths = new Set(['/', '/interface.js', '/api/candidaturas', '/documento']);
@@ -111,6 +111,7 @@ export default {
       }
       const account = owner ? 'owner' : 'candidate';
       const path = url.pathname.slice(internal[0].length);
+      if (owner && path === '/gmail') return ownerGmail(request, env);
       if (/^\/[\w-]+\/gmail(?:\/|$)/.test(path)) return agentGmail(request, env, account, path);
       if (request.method === 'POST' && /^\/[\w-]+\/events$/.test(path)) {
         const eventRequest = request.clone();
