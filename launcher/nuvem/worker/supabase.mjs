@@ -59,11 +59,13 @@ export async function client(env, account) {
   };
 }
 
+export const profileSourceId = '!job-search-profile';
+
 function tablePath(owner, id, revision) {
   const params = new URLSearchParams({
     select: 'source_id,record', owner_id: 'eq.' + owner, is_demo: 'eq.false',
   });
-  if (id) params.set('source_id', 'eq.' + id);
+  params.set('source_id', id ? 'eq.' + id : 'neq.' + profileSourceId);
   if (revision) params.set('record->>revision', 'eq.' + revision);
   return '/rest/v1/crm_applications?' + params;
 }

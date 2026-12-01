@@ -2,6 +2,7 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { googleClientId, googleEmail } from './google.mjs';
 import { adaptCarolineRequest } from '../../../dashboard/src/caroline.js';
 import { cloudEnabled, cloudRequest } from './supabase.mjs';
+import { profileRequest } from './profile.mjs';
 import { agentGmail, gmailPage, labelGmailEvent, ownerGmail } from './gmail.mjs';
 import { localeFor, languageCookie, cookieValue, pageTheme, pageThemeStyles } from './locale.mjs';
 
@@ -23,7 +24,7 @@ function message(status, body, headers = {}) {
 
 async function serveAssets(request, env, isDemo = false) {
   const url = new URL(request.url);
-  if (isDemo) url.pathname = '/';
+  if (isDemo || url.pathname === '/settings/profile') url.pathname = '/';
   const asset = await env.ASSETS.fetch(new Request(url, request));
   const headers = new Headers(asset.headers);
   headers.set('Cache-Control', 'no-store');
@@ -112,6 +113,7 @@ export default {
       const account = owner ? 'owner' : 'candidate';
       const path = url.pathname.slice(internal[0].length);
       if (owner && path === '/gmail') return ownerGmail(request, env);
+      if (path === '/profile') return profileRequest(request, env, account, true);
       if (/^\/[\w-]+\/gmail(?:\/|$)/.test(path)) return agentGmail(request, env, account, path);
       if (request.method === 'POST' && /^\/[\w-]+\/events$/.test(path)) {
         const eventRequest = request.clone();
@@ -199,11 +201,12 @@ export default {
     if (url.pathname === '/settings/gmail' || url.pathname === '/auth/gmail/callback') {
       return gmailPage(request, env, account, cookieValue(request, cookieName));
     }
+    if (url.pathname === '/api/profile') return profileRequest(request, env, account);
     const relatedMail = /^\/api\/applications\/([\w-]{1,128})\/related-emails$/.exec(url.pathname);
     if (relatedMail && request.method === 'GET') {
       return agentGmail(request, env, account, `/${relatedMail[1]}/gmail/messages`);
     }
-    if (env.ASSETS && request.method === 'GET' && url.pathname === '/') {
+    if (env.ASSETS && request.method === 'GET' && ['/', '/settings/profile'].includes(url.pathname)) {
       return serveAssets(request, env);
     }
     const owner = account === 'owner';

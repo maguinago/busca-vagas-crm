@@ -16,6 +16,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
 import { portfolioRequest } from './portfolio'
+import ProfileEditor from './ProfileEditor'
+import LabutaAbout from './LabutaAbout'
 import { carolineStatuses } from './caroline'
 import { LocaleContext, languageKey, translate } from './language'
 import './index.css'
@@ -415,7 +417,8 @@ function App() {
     finally { setLoading(false) }
   }
 
-  useEffect(() => { reload() }, [])
+  const profilePage = shared && location.pathname === '/settings/profile'
+  useEffect(() => { if (!profilePage) reload() }, [profilePage])
 
   const visible = useMemo(() => (jobs || []).filter(job => {
     if (job.archived !== (filter === 'Archive')) return false
@@ -452,6 +455,8 @@ function App() {
     finally { setSaving(false) }
   }
 
+  if (profilePage) return <ProfileEditor language={language} />
+
   return <LocaleContext.Provider value={{ language, t }}>
     <header className="top-bar">
       <div className="top-content">
@@ -470,6 +475,9 @@ function App() {
               <DropdownMenu.Content align="end" sideOffset={8} className="z-50 min-w-40 rounded-md border border-border bg-card p-1 text-sm text-foreground shadow-lg">
                 {shared && !demo && <DropdownMenu.Item asChild className="flex cursor-pointer items-center gap-2 rounded px-3 py-2 outline-none data-highlighted:bg-accent">
                   <a href="/settings/gmail"><Mail size={16} aria-hidden="true" />{t('Gmail settings')}</a>
+                </DropdownMenu.Item>}
+                {shared && !demo && <DropdownMenu.Item asChild className="flex cursor-pointer items-center gap-2 rounded px-3 py-2 outline-none data-highlighted:bg-accent">
+                  <a href="/settings/profile">{language === 'pt-BR' ? 'Perfil de busca de vagas' : 'Job search profile'}</a>
                 </DropdownMenu.Item>}
                 <DropdownMenu.Label className="px-3 py-1.5 text-xs font-medium text-muted-foreground">{t('Appearance')}</DropdownMenu.Label>
                 <DropdownMenu.RadioGroup value={theme} onValueChange={value => {
@@ -498,6 +506,7 @@ function App() {
     </header>
     <main className="workspace">
       <div className="page-title"><h1>{t('Application tracker')}</h1><p>{t(demo ? 'Explore sample applications, documents, and recruiter updates. Changes stay in this browser.' : 'Documents, submissions, and recruiter updates.')}</p></div>
+      {demo && <LabutaAbout language={language} sourceUrl="https://github.com/maguinago/busca-vagas-crm" />}
       <Stats jobs={jobs || []} onFilter={setFilter} />
       {notice && <p role="status" className="notice"><Check size={15} /> {t(notice)}</p>}
       {error && !modal && <p role="alert" className="error">{t(error)}</p>}
