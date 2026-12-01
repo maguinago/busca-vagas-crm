@@ -2,7 +2,7 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { googleClientId, googleEmail } from './google.mjs';
 import { adaptCarolineRequest } from '../../../dashboard/src/caroline.js';
 import { cloudEnabled, cloudRequest } from './supabase.mjs';
-import { agentGmail, gmailPage } from './gmail.mjs';
+import { agentGmail, gmailPage, labelGmailEvent } from './gmail.mjs';
 import { localeFor, languageCookie, cookieValue, pageTheme, pageThemeStyles } from './locale.mjs';
 
 const readPaths = new Set(['/', '/interface.js', '/api/candidaturas', '/documento']);
@@ -112,6 +112,18 @@ export default {
       const account = owner ? 'owner' : 'candidate';
       const path = url.pathname.slice(internal[0].length);
       if (/^\/[\w-]+\/gmail(?:\/|$)/.test(path)) return agentGmail(request, env, account, path);
+      if (request.method === 'POST' && /^\/[\w-]+\/events$/.test(path)) {
+        const eventRequest = request.clone();
+        const response = await cloudRequest(request, env, account, path, true);
+        if (response.ok) {
+          try {
+            await labelGmailEvent(env, account, await eventRequest.json());
+          } catch {
+            console.warn('Could not apply the Job search label to a linked Gmail activity.');
+          }
+        }
+        return response;
+      }
       return cloudRequest(request, env, account, path, true);
     }
     const googleId = googleClientId(env);

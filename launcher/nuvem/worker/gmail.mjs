@@ -205,8 +205,46 @@ async function matchingMail(token, job) {
   return Promise.all((result.messages || []).map(async ({ id, threadId }) => {
     const attributes = new URLSearchParams([['format', 'metadata'], ...['From','Subject','Date'].map(key => ['metadataHeaders', key])]);
     const item = await gmail(token, '/messages/' + encodeURIComponent(id) + '?' + attributes);
-    return { id, threadId, fields: Object.fromEntries(item.payload.headers.map(header => [header.name.toLowerCase(), header.value])) };
+    return {
+      id, threadId, labelIds: item.labelIds || [],
+      fields: Object.fromEntries(item.payload.headers.map(header => [header.name.toLowerCase(), header.value])),
+    };
   }));
+}
+
+export async function labelLinkedMessages(token, accessMode, messages) {
+  if (accessMode !== 'write' || !messages.length) return;
+  const name = 'Job search';
+  const findLabel = async () => {
+    const result = await gmail(token, '/labels');
+    return (result.labels || []).find(label => label.name.toLowerCase() === name.toLowerCase())?.id;
+  };
+  let labelId = await findLabel();
+  if (!labelId) {
+    try {
+      labelId = (await gmail(token, '/labels', { name })).id;
+    } catch (error) {
+      labelId = await findLabel();
+      if (!labelId) throw error;
+    }
+  }
+  if (!labelId) throw new GmailError('failure');
+  const ids = messages.filter(message => !message.labelIds.includes(labelId)).map(message => message.id);
+  if (ids.length) await gmail(token, '/messages/batchModify', { ids, addLabelIds: [labelId] });
+}
+
+export async function labelGmailEvent(env, account, event) {
+  const id = /^gmail:([a-z0-9]{12,40})$/i.exec(event?.id || '')?.[1];
+  if (!id || typeof event.source !== 'string' || !configured(env)) return;
+  const source = URL.parse(event.source);
+  if (source?.origin !== 'https://mail.google.com' || !source.pathname.startsWith('/mail/u/') ||
+      source.hash !== '#all/' + id) return;
+  const db = await client(env, account);
+  const saved = await connection(db);
+  if (saved?.access_mode !== 'write') return;
+  const token = await mailboxToken(env, db, saved);
+  const metadata = await gmail(token, '/messages/' + id + '?format=minimal');
+  await labelLinkedMessages(token, saved.access_mode, [{ id, labelIds: metadata.labelIds || [] }]);
 }
 
 function prepareDraft(data, replyToId) {
@@ -278,7 +316,15 @@ export async function agentGmail(request, env, account, path) {
       }
     }
     const token = await mailboxToken(env, db, saved);
-    const messages = await matchingMail(token, job.record);
+    const matched = await matchingMail(token, job.record);
+    if (!draft) {
+      try {
+        await labelLinkedMessages(token, saved.access_mode, matched);
+      } catch {
+        console.warn('Could not apply the Job search label to linked Gmail messages.');
+      }
+    }
+    const messages = matched.map(({ labelIds, ...message }) => message);
     const selectedId = draft ? input.messageId : messageId;
     if (!selectedId) return json({
       accessMode: saved.access_mode,
