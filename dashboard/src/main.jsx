@@ -4,13 +4,15 @@ import { DropdownMenu } from 'radix-ui'
 import {
   Archive, ArchiveRestore, ArrowUpRight, BriefcaseBusiness, CalendarDays, Check,
   ChevronRight, ClipboardList, Clock3, ExternalLink, FileText, History, Inbox,
-  ListFilter, LogOut, Mail, Plus, RefreshCw, Search, Settings, ShieldCheck, Star,
+  LogOut, Mail, Minus, Plus, RefreshCw, Search, Settings, ShieldCheck, Star,
 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { Select } from '@/components/ui/select'
+import { fitLevels, latestActivity, matchFit, visibleApplications } from './application-list'
 import { Label } from '@/components/ui/label'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
@@ -41,7 +43,18 @@ const eventTypes = {
 }
 const closed = new Set(['rejected', 'withdrawn', 'closed'])
 const action = new Set(['action_required', 'interview'])
-const filters = ['All', 'Starred', 'Shortlisted', 'Awaiting reply', 'Needs action', 'Archive']
+const fits = {
+  ideal: ['Ideal', Star, 'amber'],
+  strong: ['Strong fit', Plus, 'green'],
+  stretch: ['Stretch', Check, 'blue'],
+  backup: ['Backup', Minus, 'neutral'],
+  unranked: ['Unranked', null, 'neutral'],
+}
+const initialFilters = { stage: 'all', fit: 'all', scope: 'active', sort: 'latest', query: '' }
+const sortOptions = [
+  ['latest', 'Latest activity'], ['oldest', 'Oldest activity'], ['fit', 'Match strength'],
+  ['stage', 'Process stage'], ['company', 'Company A–Z'],
+]
 const localZone = 'America/Sao_Paulo'
 const portfolio = import.meta.env.MODE === 'portfolio'
 const shared = import.meta.env.MODE === 'shared'
@@ -88,11 +101,24 @@ function StatusBadge({ status }) {
   return <Badge className={cn('status-badge', 'status-' + color)}><i aria-hidden="true" />{t(label)}</Badge>
 }
 
-function StarBadge() {
+function FitBadge({ job }) {
   const { t } = useContext(LocaleContext)
-  return <Badge variant="outline" className="border-amber-200 bg-amber-50 text-amber-900">
-    <Star size={13} fill="currentColor" aria-hidden="true" /> {t('Starred')}
+  const [label, Icon, color] = fits[matchFit(job)]
+  if (!Icon) return null
+  return <Badge variant="outline" className={cn('status-badge', 'status-' + color)}>
+    <Icon size={13} fill={Icon === Star ? 'currentColor' : 'none'} aria-hidden="true" /> {t(label)}
   </Badge>
+}
+
+function ListSelect({ id, label, value, onValueChange, options, disabled }) {
+  return <div className="grid min-w-0 gap-1">
+    <Label htmlFor={id} className="text-xs text-muted-foreground">{label}</Label>
+    <Select id={id} label={label} value={value} onValueChange={onValueChange} options={options} disabled={disabled} />
+  </div>
+}
+
+function fitOptions(t) {
+  return fitLevels.map(key => [key, t(fits[key][0]), fits[key][1]])
 }
 
 async function request(url, data) {
@@ -115,13 +141,13 @@ function Stats({ jobs, onFilter }) {
   const { t } = useContext(LocaleContext)
   const active = jobs.filter(job => !job.archived)
   const items = [
-    ['Openings tracked', active.length, BriefcaseBusiness, 'All'],
-    ['Awaiting reply', active.filter(job => job.status === 'submitted').length, Clock3, 'Awaiting reply'],
-    ['Needs action', active.filter(job => action.has(job.status)).length, Inbox, 'Needs action'],
-    ['Archived', jobs.length - active.length, Archive, 'Archive'],
+    ['Openings tracked', active.length, BriefcaseBusiness, 'all', 'active'],
+    ['Awaiting reply', active.filter(job => job.status === 'submitted').length, Clock3, 'submitted', 'active'],
+    ['Needs action', active.filter(job => action.has(job.status)).length, Inbox, 'needs-action', 'active'],
+    ['Archived', jobs.length - active.length, Archive, 'all', 'archived'],
   ]
   return <section aria-label={t('Application totals')} className="stats-grid">
-    {items.map(([label, count, Icon, filter]) => <button key={label} className="metric" onClick={() => onFilter(filter)}>
+    {items.map(([label, count, Icon, stage, scope]) => <button key={label} className="metric" onClick={() => onFilter(stage, scope)}>
       <span className="metric-icon"><Icon size={16} aria-hidden="true" /></span>
       <span className="metric-detail"><strong>{count}</strong><span>{t(label)}</span></span>
     </button>)}
@@ -241,7 +267,7 @@ function RelatedEmails({ jobId }) {
   </ul>
 }
 
-function Details({ job, onPreview, onEdit, onAdd, onArchive, onStar, saving, caroline }) {
+function Details({ job, onPreview, onEdit, onAdd, onArchive, onFit, saving, caroline }) {
   const { t, language } = useContext(LocaleContext)
   const latest = job.events[0]
   return <Card className="detail-card" aria-label={t('Application details')}>
@@ -251,7 +277,7 @@ function Details({ job, onPreview, onEdit, onAdd, onArchive, onStar, saving, car
         <div className="company-label">{job.organization}</div>
         <h2>{job.role}</h2>
         <div className="detail-meta"><StatusBadge status={job.status} />
-          {job.starred && <StarBadge />}
+          <FitBadge job={job} />
           {job.archived && <Badge variant="outline">{t('Archived')}</Badge>}
           {job.submitted_at && <span><CalendarDays size={14} /> {calendarDate(job.submitted_at, language)}</span>}
         </div>
@@ -260,10 +286,9 @@ function Details({ job, onPreview, onEdit, onAdd, onArchive, onStar, saving, car
     <div className="detail-actions">
       {job.url && <Button asChild><a href={job.url} target="_blank" rel="noreferrer">{t('View posting')} <ArrowUpRight size={15} /></a></Button>}
       <Button variant="outline" onClick={onEdit}>{t('Edit details')}</Button>
-      <Button variant="outline" onClick={onStar} disabled={saving} aria-pressed={job.starred}>
-        <Star size={15} fill={job.starred ? 'currentColor' : 'none'} aria-hidden="true" />
-        {t(job.starred ? 'Remove star' : 'Star opening')}
-      </Button>
+      <div className="w-36">
+        <Select label={t('Set match rank')} value={matchFit(job)} onValueChange={onFit} options={fitOptions(t)} disabled={saving} />
+      </div>
       {(caroline || job.archived || closed.has(job.status)) && <Button variant="outline" onClick={onArchive} disabled={saving}>
         {job.archived ? <ArchiveRestore size={15} /> : <Archive size={15} />}
         {t(job.archived ? 'Restore' : 'Archive opening')}
@@ -278,6 +303,9 @@ function Details({ job, onPreview, onEdit, onAdd, onArchive, onStar, saving, car
       </TabsList>
       <TabsContent value="overview" className="detail-section">
         <Documents job={job} onPreview={onPreview} />
+        {job.fit_reason && <dl className="data-grid meta-grid">
+          <div><dt>{t('Match rationale')}</dt><dd>{job.fit_reason}</dd></div>
+        </dl>}
         {(latest || job.notes) && <section className="section-gap">
             <div className="section-heading"><Mail size={17} /><h3>{t(caroline ? 'Application notes' : 'Latest update')}</h3></div>
           <div className="note-block">
@@ -359,6 +387,7 @@ function FormModal({ modal, job, saving, error, onClose, onSave, caroline }) {
             <div><Label htmlFor="source">{t('Source link')}</Label><Input id="source" name="source" type="url" placeholder="https://" /></div>
           </div>
         </> : <>
+          <div><Label htmlFor="fit-reason">{t('Match rationale')}</Label><Input id="fit-reason" name="fit_reason" defaultValue={job?.fit_reason || ''} maxLength={500} /></div>
           <div><Label htmlFor="notes">{t('Application notes')}</Label><Textarea id="notes" name="notes" defaultValue={creating ? '' : job.notes} maxLength={caroline ? 8000 : 16000} rows={4} /></div>
           <div><Label htmlFor="submitted-info">{t('Submitted notes')}</Label><Textarea id="submitted-info" name="submitted_info" defaultValue={creating ? '' : job.submitted_info}
             placeholder={t('Record screening answers, submitted materials, or other details.')} maxLength={caroline ? 8000 : 16000} rows={4} /></div>
@@ -392,8 +421,8 @@ function App() {
   const caroline = workspace === 'caroline'
   const [jobs, setJobs] = useState(null)
   const [selectedId, setSelectedId] = useState(null)
-  const [filter, setFilter] = useState('All')
-  const [query, setQuery] = useState('')
+  const [filters, setFilters] = useState(initialFilters)
+  const patchFilters = patch => setFilters(current => ({ ...current, ...patch }))
   const [preview, setPreview] = useState(null)
   const [modal, setModal] = useState(null)
   const [saving, setSaving] = useState(false)
@@ -420,15 +449,8 @@ function App() {
   const profilePage = shared && location.pathname === '/settings/profile'
   useEffect(() => { if (!profilePage) reload() }, [profilePage])
 
-  const visible = useMemo(() => (jobs || []).filter(job => {
-    if (job.archived !== (filter === 'Archive')) return false
-    if (filter === 'Starred' && !job.starred) return false
-    if (filter === 'Shortlisted' && job.status !== 'shortlisted' && !(job.rank && job.status === 'prepared')) return false
-    if (filter === 'Awaiting reply' && job.status !== 'submitted') return false
-    if (filter === 'Needs action' && !action.has(job.status)) return false
-    const haystack = (job.organization + ' ' + job.role).toLocaleLowerCase().normalize('NFD').replace(/\p{M}/gu, '')
-    return haystack.includes(query.trim().toLocaleLowerCase().normalize('NFD').replace(/\p{M}/gu, ''))
-  }).sort((a, b) => stages[a.status][2] - stages[b.status][2]), [jobs, filter, query])
+  const visible = useMemo(() => visibleApplications(jobs || [], filters, stages, language), [jobs, filters, language])
+  const translatedOptions = entries => entries.map(([key, label]) => [key, t(label)])
   const job = visible.find(item => item.id === selectedId) || visible[0]
 
   async function save(data, event = false) {
@@ -443,12 +465,11 @@ function App() {
       setJobs(current => creating ? [...(current || []), changed] : current.map(item => item.id === changed.id ? changed : item))
       if (creating) {
         setSelectedId(changed.id)
-        setFilter('All')
-        setQuery('')
+        setFilters(current => ({ ...initialFilters, sort: current.sort }))
       }
       setModal(null)
       let message = creating ? 'Application created.' : 'Application updated.'
-      if (typeof data.starred === 'boolean') message = data.starred ? 'Opening starred.' : 'Star removed.'
+      if (data.fit) message = 'Match rank updated.'
       if (typeof data.archived === 'boolean') message = data.archived ? 'Application archived.' : 'Application restored.'
       setNotice(message)
     } catch (err) { setError(err.message) }
@@ -507,7 +528,7 @@ function App() {
     <main className="workspace">
       <div className="page-title"><h1>{t('Application tracker')}</h1><p>{t(demo ? 'Explore sample applications, documents, and recruiter updates. Changes stay in this browser.' : 'Documents, submissions, and recruiter updates.')}</p></div>
       {demo && <LabutaAbout language={language} sourceUrl="https://github.com/maguinago/busca-vagas-crm" />}
-      <Stats jobs={jobs || []} onFilter={setFilter} />
+      <Stats jobs={jobs || []} onFilter={(stage, scope) => patchFilters({ stage, scope })} />
       {notice && <p role="status" className="notice"><Check size={15} /> {t(notice)}</p>}
       {error && !modal && <p role="alert" className="error">{t(error)}</p>}
       {privatePortfolio && error && !jobs && <p className="mb-4 flex gap-4">
@@ -520,28 +541,41 @@ function App() {
             <div className="list-heading"><h2>{t('Applications')}</h2><span>{visible.length}</span>
               {caroline && <Button className="ml-auto" size="sm" onClick={() => { setError(''); setModal('new') }}><Plus size={15} />{t('New application')}</Button>}
             </div>
-            <div className="search-field"><Search size={17} aria-hidden="true" /><Input placeholder={t('Search company or role')} aria-label={t('Search company or role')} value={query} onChange={e => setQuery(e.target.value)} /></div>
-            <div className="filters" aria-label={t('Filter applications')}><ListFilter size={16} aria-hidden="true" />
-              {filters.map(item => <button key={item} aria-pressed={item === filter} className={cn('filter-button', item === filter && 'filter-active')}
-                onClick={() => setFilter(item)}>{t(item)}</button>)}
+            <div className="search-field"><Search size={17} aria-hidden="true" /><Input placeholder={t('Search company or role')} aria-label={t('Search company or role')} value={filters.query} onChange={e => patchFilters({ query: e.target.value })} /></div>
+            <div role="group" aria-label={t('Filter applications')} className="mt-3 grid grid-cols-2 gap-2">
+              <ListSelect id="stage-filter" label={t('Process stage')} value={filters.stage} onValueChange={stage => patchFilters({ stage })}
+                options={translatedOptions([['all', 'All stages'], ['needs-action', 'Needs action'], ...Object.entries(stages).map(([key, [label]]) => [key, label])])} />
+              <ListSelect id="fit-filter" label={t('Match rank')} value={filters.fit} onValueChange={fit => patchFilters({ fit })}
+                options={[['all', t('All ranks')], ...fitOptions(t)]} />
+              <ListSelect id="scope-filter" label={t('Show')} value={filters.scope} onValueChange={scope => patchFilters({ scope })}
+                options={translatedOptions([['active', 'Active'], ['archived', 'Archived'], ['all', 'All openings']])} />
+              <ListSelect id="sort-order" label={t('Sort by')} value={filters.sort} onValueChange={sort => patchFilters({ sort })}
+                options={translatedOptions(sortOptions)} />
             </div>
+            {Object.keys(initialFilters).some(key => key !== 'sort' && filters[key] !== initialFilters[key]) &&
+              <Button variant="ghost" size="sm" className="mt-1 h-7 px-2 text-xs" onClick={() => setFilters({ ...initialFilters, sort: filters.sort })}>{t('Reset filters')}</Button>}
           </div>
           <div className="job-list">
-            {visible.map(item => <button key={item.id} className={cn('job-row', job?.id === item.id && 'job-selected')}
-              aria-current={job?.id === item.id ? 'true' : undefined} onClick={() => {
-                setSelectedId(item.id)
-                if (window.matchMedia('(max-width: 800px)').matches) document.querySelector('.detail-card')?.scrollIntoView({ behavior: 'smooth' })
-              }}>
-              <CompanyMark job={item} />
-              <div className="job-text"><strong>{item.organization}</strong><span className="job-role">{item.role}</span><div className="flex flex-wrap items-center gap-1"><StatusBadge status={item.status} />{item.starred && <StarBadge />}</div></div>
-              <ChevronRight size={15} className="row-chevron" aria-hidden="true" />
-            </button>)}
-            {!visible.length && <p className="list-empty">{t(loading ? 'Loading applications…' : filter === 'Archive' && !query ? 'No archived applications.' : 'No matching applications.')}</p>}
+            {visible.map(item => {
+              const activityDate = latestActivity(item)
+              return <button key={item.id} className={cn('job-row', job?.id === item.id && 'job-selected')}
+                aria-current={job?.id === item.id ? 'true' : undefined} onClick={() => {
+                  setSelectedId(item.id)
+                  if (window.matchMedia('(max-width: 800px)').matches) document.querySelector('.detail-card')?.scrollIntoView({ behavior: 'smooth' })
+                }}>
+                <CompanyMark job={item} />
+                <div className="job-text"><strong>{item.organization}</strong><span className="job-role">{item.role}</span><div className="flex flex-wrap items-center gap-1"><StatusBadge status={item.status} /><FitBadge job={item} />
+                    {activityDate && <time className="whitespace-nowrap text-xs text-muted-foreground" dateTime={activityDate} title={t('Latest activity')}>{calendarDate(activityDate, language)}</time>}
+                  </div></div>
+                <ChevronRight size={15} className="row-chevron" aria-hidden="true" />
+              </button>
+            })}
+            {!visible.length && <p className="list-empty">{t(loading ? 'Loading applications…' : filters.scope === 'archived' && filters.stage === 'all' && filters.fit === 'all' && !filters.query ? 'No archived applications.' : 'No matching applications.')}</p>}
           </div>
         </Card>
         {job ? <Details key={job.id} job={job} saving={saving} caroline={caroline} onPreview={setPreview}
           onEdit={() => { setError(''); setModal('edit') }} onAdd={() => { setError(''); setModal('event') }}
-          onArchive={() => save({ archived: !job.archived })} onStar={() => save({ starred: !job.starred })} />
+          onArchive={() => save({ archived: !job.archived })} onFit={fit => save({ fit })} />
           : <Card className="empty-detail"><Inbox aria-hidden="true" size={27} /><p>{t('Select an application to view its details.')}</p></Card>}
       </div>
     </main>

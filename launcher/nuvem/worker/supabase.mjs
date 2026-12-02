@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { fitLevels } from '../../../dashboard/src/application-list.js';
 
 const states = new Set([
   'shortlisted', 'prepared', 'attempted', 'submitted', 'action_required', 'interview',
@@ -98,7 +99,16 @@ function canonical(id, data) {
     }
   }
   record.archived = Boolean(data.archived);
-  record.starred = Boolean(data.starred);
+  if (Object.hasOwn(data, 'fit') && !fitLevels.includes(data.fit)) {
+    throw new CloudError(400, 'Invalid match rank.');
+  }
+  record.starred = Object.hasOwn(data, 'fit') ? data.fit === 'ideal' : Boolean(data.starred);
+  if (Object.hasOwn(data, 'fit_reason')) {
+    if (typeof data.fit_reason !== 'string' || data.fit_reason.length > 500) {
+      throw new CloudError(400, 'Invalid match rationale.');
+    }
+    record.fit_reason = data.fit_reason.trim();
+  }
   record.events = Array.isArray(data.events) ? data.events : [];
   record.fields = Array.isArray(data.fields) ? data.fields : [];
   if (!/^https?:\/\//i.test(record.url || '')) record.url = '';
@@ -189,7 +199,7 @@ export async function cloudRequest(request, env, account, relativePath, internal
     if (!relativePath && method === 'POST' && !internal && account === 'candidate') {
       const id = randomUUID();
       const input = await request.json();
-      return json(await insert(db, id, canonical(id, { ...input, id, status: input.status || 'shortlisted', files: {} })), 201);
+      return json(await insert(db, id, canonical(id, { ...input, id, status: input.status || 'shortlisted', files: {}, created_at: new Date().toISOString() })), 201);
     }
     const [, id, events, kind] = routes.exec(relativePath) || [];
     if (!id) throw new CloudError(404, 'Application not found.');
@@ -230,8 +240,12 @@ export async function cloudRequest(request, env, account, relativePath, internal
     if (method !== 'POST') throw new CloudError(405, 'Method unavailable.');
     const input = await request.json();
     if (input.revision && input.revision !== existing.revision) throw new CloudError(409, 'This application changed. Refresh and try again.');
-    const editable = ['status', 'starred', 'archived', 'submitted_at', 'notes', 'submitted_info',
+    const editable = ['status', 'starred', 'fit', 'fit_reason', 'archived', 'submitted_at', 'notes', 'submitted_info',
       'organization', 'role', 'url', 'location', 'pay'];
+    if (!events && typeof input.starred === 'boolean' && !Object.hasOwn(input, 'fit')) {
+      if (input.starred) input.fit = 'ideal';
+      else if (existing.starred) input.fit = 'unranked';
+    }
     const update = events ? activity(existing, input) : {
       ...existing, ...Object.fromEntries(editable.filter(key => Object.hasOwn(input, key)).map(key => [key, input[key]])),
     };
