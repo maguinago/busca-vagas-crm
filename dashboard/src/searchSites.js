@@ -11,4 +11,8 @@ export const searchSites = [
   ['remotive', 'Remotive', 'Remotive'],
   ['workingnomads', 'Working Nomads', 'Working Nomads'],
   ['gupy', 'Gupy', 'Gupy'],
+  ['programathor', 'ProgramaThor', 'ProgramaThor'],
+  ['geekhunter', 'GeekHunter', 'GeekHunter'],
+  ['remotar', 'Remotar', 'Remotar'],
+  ['hirelatam', 'HireLATAM', 'HireLATAM'],
 ]
