@@ -12,7 +12,7 @@ const stageFor = {
 const eventTypes = new Set([...Object.keys(stageFor), 'update', 'note']);
 const sessions = new Map();
 const documentLimit = 12 * 1024 * 1024;
-const routes = /^\/([\w-]+)(?:\/(events)|\/documents\/(resume|cover|formletter|email|notes))?$/;
+const routes = /^\/([\w-]+)(?:\/(events)|\/documents\/(resume|cover|formletter|email|notes)(\/review)?)?$/;
 
 class CloudError extends Error {
   constructor(status, message) {
@@ -80,6 +80,25 @@ function validAts(ats) {
     Number.isFinite(score) && score >= 0 && score <= 100);
 }
 
+function documentReview(input) {
+  if (typeof input?.general !== 'string' || input.general.length > 6000 ||
+      !Array.isArray(input.comments) || input.comments.length > 24) {
+    throw new CloudError(400, 'Invalid document review.');
+  }
+  const ids = new Set();
+  const comments = input.comments.map(comment => {
+    if (typeof comment?.id !== 'string' || !/^[\w-]{1,64}$/.test(comment.id) || ids.has(comment.id) ||
+        typeof comment.anchor !== 'string' || !comment.anchor.trim() || comment.anchor.length > 500 ||
+        typeof comment.text !== 'string' || !comment.text.trim() || comment.text.length > 1200 ||
+        (comment.page != null && (!Number.isInteger(comment.page) || comment.page < 1 || comment.page > 1000))) {
+      throw new CloudError(400, 'Invalid document review.');
+    }
+    ids.add(comment.id);
+    return { id: comment.id, anchor: comment.anchor.trim(), text: comment.text.trim(), page: comment.page ?? null };
+  });
+  return { version: randomUUID(), general: input.general.trim(), comments };
+}
+
 function canonical(id, data) {
   if (!data || typeof data !== 'object' || Array.isArray(data) ||
       data.id !== id || !states.has(data.status) ||
@@ -97,6 +116,7 @@ function canonical(id, data) {
     if (kind === 'resume' && validAts(file.ats)) {
       record.files[kind].ats = { readiness: file.ats.readiness, parsing: file.ats.parsing };
     }
+    if (file.review) record.files[kind].review = file.review;
   }
   record.archived = Boolean(data.archived);
   if (Object.hasOwn(data, 'fit') && !fitLevels.includes(data.fit)) {
@@ -201,14 +221,29 @@ export async function cloudRequest(request, env, account, relativePath, internal
       const input = await request.json();
       return json(await insert(db, id, canonical(id, { ...input, id, status: input.status || 'shortlisted', files: {}, created_at: new Date().toISOString() })), 201);
     }
-    const [, id, events, kind] = routes.exec(relativePath) || [];
+    const [, id, events, kind, reviewPath] = routes.exec(relativePath) || [];
     if (!id) throw new CloudError(404, 'Application not found.');
-    if (internal && method === 'PUT' && !events) {
+    if (internal && method === 'PUT' && !events && !reviewPath) {
       if (kind) return await document(request, db, id, kind, true);
       return json(await insert(db, id, canonical(id, await request.json()), true));
     }
     const existing = (await rows(db, id))[0]?.record;
     if (!existing) throw new CloudError(404, 'Application not found.');
+    if (reviewPath) {
+      const file = existing.files?.[kind];
+      if (!file) throw new CloudError(404, 'Document not found.');
+      if (method === 'GET') return json(file.review || { version: null, general: '', comments: [] });
+      if (method !== 'POST') throw new CloudError(405, 'Method unavailable.');
+      const raw = await request.text();
+      if (new TextEncoder().encode(raw).length > 72_000) throw new CloudError(413, 'Document review is too large.');
+      const input = JSON.parse(raw);
+      if (input?.version !== (file.review?.version ?? null)) {
+        throw new CloudError(409, 'Document review changed. Reopen it before saving.');
+      }
+      const review = documentReview(input);
+      const record = canonical(id, { ...existing, files: { ...existing.files, [kind]: { ...file, review } } });
+      return json(await edit(db, id, existing, record));
+    }
     if (internal && kind && method === 'POST') {
       const { revision, ats, file } = await request.json();
       if (revision !== existing.revision) throw new CloudError(409, 'This application changed. Refresh and try again.');

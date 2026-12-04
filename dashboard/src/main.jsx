@@ -1,10 +1,10 @@
-import { useContext, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useContext, useEffect, useMemo, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { DropdownMenu } from 'radix-ui'
 import {
   Archive, ArchiveRestore, ArrowUpRight, BriefcaseBusiness, CalendarDays, Check,
   ChevronRight, ClipboardList, Clock3, ExternalLink, FileText, History, Inbox,
-  LogOut, Mail, Minus, Plus, RefreshCw, Search, Settings, ShieldCheck, Star,
+  LogOut, Mail, MessageSquare, Minus, Plus, RefreshCw, Search, Settings, ShieldCheck, Star,
 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -24,6 +24,9 @@ import LabutaAbout from './LabutaAbout'
 import { carolineStatuses } from './caroline'
 import { LocaleContext, languageKey, translate } from './language'
 import './index.css'
+
+const DocumentPreview = lazy(() => import('./DocumentReview').then(module => ({ default: module.DocumentPreview })))
+const DocumentReview = lazy(() => import('./DocumentReview').then(module => ({ default: module.DocumentReview })))
 
 const stages = {
   action_required: ['Action needed', 'amber', 0],
@@ -155,28 +158,6 @@ function Stats({ jobs, onFilter }) {
   </section>
 }
 
-function DocumentPreview({ document: file }) {
-  const { t } = useContext(LocaleContext)
-  const [text, setText] = useState(null)
-  const [failed, setFailed] = useState(false)
-  const plainText = /\.(?:md|txt)$/i.test(file.name)
-  useEffect(() => {
-    if (!plainText) return
-    const controller = new AbortController()
-    fetch(file.url, { signal: controller.signal })
-      .then(response => {
-        if (!response.ok || !response.headers.get('content-type')?.startsWith('text/')) throw new Error()
-        return response.text()
-      })
-      .then(setText)
-      .catch(error => { if (error.name !== 'AbortError') setFailed(true) })
-    return () => controller.abort()
-  }, [file.url, plainText])
-  return plainText
-    ? <pre className="preview-text" aria-label={t(file.label)} tabIndex={0}>{failed ? t('Unable to load document.') : text ?? t('Loading document…')}</pre>
-    : <iframe src={file.url} title={t(file.label)} className="preview-frame" />
-}
-
 function Documents({ job, onPreview }) {
   const { t } = useContext(LocaleContext)
   const docs = Object.values(job.files)
@@ -189,6 +170,8 @@ function Documents({ job, onPreview }) {
           <span className="min-w-0 flex-1"><span className="document-title">{t(doc.label)}</span>
             <span className="document-meta">{doc.usage && t(doc.usage) + ' · '}{doc.name.split('.').pop().toUpperCase()}</span>
           </span>
+          {(doc.review?.general || doc.review?.comments.length > 0) && <MessageSquare size={16}
+            className="shrink-0 text-muted-foreground" aria-label={t('Has review notes')} />}
           {doc.ats && <Badge variant="outline" className="shrink-0"
             title={`VeriWorkly ATS Engine · ${t('Parsing')} ${doc.ats.parsing}/100`}>ATS {doc.ats.readiness}/100</Badge>}
           <ChevronRight size={17} className="text-muted-foreground shrink-0" aria-hidden="true" />
@@ -430,6 +413,7 @@ function App() {
   const [loading, setLoading] = useState(false)
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
+  const reviewAvailable = shared && !demo
 
   async function reload() {
     setLoading(true)
@@ -458,6 +442,12 @@ function App() {
   const hasFilters = filters.stage.length > 0 || filters.fit !== initialFilters.fit ||
     filters.scope.join(',') !== initialFilters.scope.join(',') || Boolean(filters.query)
   const job = visible.find(item => item.id === selectedId) || visible[0]
+
+  async function saveDocumentReview(review) {
+    const updated = await request(preview.file.url + '/review', review)
+    setJobs(current => current.map(record => record.id === updated.id ? updated : record))
+    return Object.values(updated.files).find(file => file.url === preview.file.url).review
+  }
 
   async function save(data, event = false) {
     const creating = modal === 'new'
@@ -577,10 +567,12 @@ function App() {
                 <ChevronRight size={15} className="row-chevron" aria-hidden="true" />
               </button>
             })}
-            {!visible.length && <p className="list-empty">{t(loading ? 'Loading applications…' : filters.scope === 'archived' && filters.stage === 'all' && filters.fit === 'all' && !filters.query ? 'No archived applications.' : 'No matching applications.')}</p>}
+            {!visible.length && <p className="list-empty">{t(loading ? 'Loading applications…' :
+              filters.scope.join(',') === 'archived' && !filters.stage.length && filters.fit === initialFilters.fit && !filters.query
+                ? 'No archived applications.' : 'No matching applications.')}</p>}
           </div>
         </Card>
-        {job ? <Details key={job.id} job={job} saving={saving} caroline={caroline} onPreview={setPreview}
+        {job ? <Details key={job.id} job={job} saving={saving} caroline={caroline} onPreview={file => setPreview({ file })}
           onEdit={() => { setError(''); setModal('edit') }} onAdd={() => { setError(''); setModal('event') }}
           onArchive={() => save({ archived: !job.archived })} onFit={fit => save({ fit })} />
           : <Card className="empty-detail"><Inbox aria-hidden="true" size={27} /><p>{t('Select an application to view its details.')}</p></Card>}
@@ -588,10 +580,15 @@ function App() {
     </main>
     {(job || modal === 'new') && <FormModal modal={modal} job={job} saving={saving} error={error} caroline={caroline} onClose={() => { setError(''); setModal(null) }} onSave={save} />}
     <Dialog open={Boolean(preview)} onOpenChange={open => !open && setPreview(null)}>
-      {preview && <DialogContent closeLabel={t('Close')} className="preview-modal max-w-[calc(100%-1.5rem)] gap-3 sm:max-w-[min(1020px,calc(100%-2rem))]">
-        <DialogHeader><DialogTitle>{t(preview.label)}</DialogTitle><DialogDescription>{preview.name}</DialogDescription></DialogHeader>
-        <DocumentPreview key={preview.url} document={preview} />
-        <div className="flex justify-end"><Button asChild variant="outline" size="sm"><a href={preview.url} target="_blank" rel="noreferrer"><ExternalLink size={14} /> {t('Open in new tab')}</a></Button></div>
+      {preview && <DialogContent closeLabel={t('Close')} className={cn('preview-modal max-h-[94dvh] max-w-[calc(100%-1.5rem)] gap-3 overflow-auto',
+        reviewAvailable ? 'sm:max-w-[min(1180px,calc(100%-2rem))]' : 'sm:max-w-[min(1020px,calc(100%-2rem))]')}>
+        <DialogHeader><DialogTitle>{t(preview.file.label)}</DialogTitle><DialogDescription>{preview.file.name}</DialogDescription></DialogHeader>
+        <Suspense fallback={<p role="status">{t('Loading document…')}</p>}>
+          {reviewAvailable ? <DocumentReview key={preview.file.url} file={preview.file} onSave={saveDocumentReview} /> : <>
+            <DocumentPreview key={preview.file.url} file={preview.file} />
+            <div className="flex justify-end"><Button asChild variant="outline" size="sm"><a href={preview.file.url} target="_blank" rel="noreferrer"><ExternalLink size={14} /> {t('Open in new tab')}</a></Button></div>
+          </>}
+        </Suspense>
       </DialogContent>}
     </Dialog>
   </LocaleContext.Provider>
