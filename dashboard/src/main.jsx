@@ -10,9 +10,10 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { FilterMenu } from '@/components/ui/filter-menu'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
-import { fitLevels, latestActivity, matchFit, visibleApplications } from './application-list'
+import { applicationStage, fitLevels, latestActivity, matchFit, stageGroups, visibleApplications } from './application-list'
 import { Label } from '@/components/ui/label'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
@@ -42,7 +43,7 @@ const eventTypes = {
   note: 'Note',
 }
 const closed = new Set(['rejected', 'withdrawn', 'closed'])
-const action = new Set(['action_required', 'interview'])
+const actionStages = stageGroups.map(({ id }) => id + ':action_required')
 const fits = {
   ideal: ['Ideal', Star, 'amber'],
   strong: ['Strong fit', Plus, 'green'],
@@ -50,7 +51,7 @@ const fits = {
   backup: ['Backup', Minus, 'neutral'],
   unranked: ['Unranked', null, 'neutral'],
 }
-const initialFilters = { stage: 'all', fit: 'all', scope: 'active', sort: 'latest', query: '' }
+const initialFilters = { stage: [], fit: 'unranked', scope: ['active'], sort: 'latest', query: '' }
 const sortOptions = [
   ['latest', 'Latest activity'], ['oldest', 'Oldest activity'], ['fit', 'Match strength'],
   ['stage', 'Process stage'], ['company', 'Company A–Z'],
@@ -141,10 +142,10 @@ function Stats({ jobs, onFilter }) {
   const { t } = useContext(LocaleContext)
   const active = jobs.filter(job => !job.archived)
   const items = [
-    ['Openings tracked', active.length, BriefcaseBusiness, 'all', 'active'],
-    ['Awaiting reply', active.filter(job => job.status === 'submitted').length, Clock3, 'submitted', 'active'],
-    ['Needs action', active.filter(job => action.has(job.status)).length, Inbox, 'needs-action', 'active'],
-    ['Archived', jobs.length - active.length, Archive, 'all', 'archived'],
+    ['Openings tracked', active.length, BriefcaseBusiness, [], ['active']],
+    ['Awaiting reply', active.filter(job => applicationStage(job) === 'applied:submitted').length, Clock3, ['applied:submitted'], ['active']],
+    ['Action needed', active.filter(job => job.status === 'action_required').length, Inbox, actionStages, ['active']],
+    ['Archived', jobs.length - active.length, Archive, [], ['archived']],
   ]
   return <section aria-label={t('Application totals')} className="stats-grid">
     {items.map(([label, count, Icon, stage, scope]) => <button key={label} className="metric" onClick={() => onFilter(stage, scope)}>
@@ -451,6 +452,11 @@ function App() {
 
   const visible = useMemo(() => visibleApplications(jobs || [], filters, stages, language), [jobs, filters, language])
   const translatedOptions = entries => entries.map(([key, label]) => [key, t(label)])
+  const stageOptions = stageGroups.map(({ id, label, statuses }) => ({
+    id, label: t(label), options: statuses.map(status => [id + ':' + status, t(stages[status][0])]),
+  }))
+  const hasFilters = filters.stage.length > 0 || filters.fit !== initialFilters.fit ||
+    filters.scope.join(',') !== initialFilters.scope.join(',') || Boolean(filters.query)
   const job = visible.find(item => item.id === selectedId) || visible[0]
 
   async function save(data, event = false) {
@@ -543,16 +549,17 @@ function App() {
             </div>
             <div className="search-field"><Search size={17} aria-hidden="true" /><Input placeholder={t('Search company or role')} aria-label={t('Search company or role')} value={filters.query} onChange={e => patchFilters({ query: e.target.value })} /></div>
             <div role="group" aria-label={t('Filter applications')} className="mt-3 grid grid-cols-2 gap-2">
-              <ListSelect id="stage-filter" label={t('Process stage')} value={filters.stage} onValueChange={stage => patchFilters({ stage })}
-                options={translatedOptions([['all', 'All stages'], ['needs-action', 'Needs action'], ...Object.entries(stages).map(([key, [label]]) => [key, label])])} />
-              <ListSelect id="fit-filter" label={t('Match rank')} value={filters.fit} onValueChange={fit => patchFilters({ fit })}
-                options={[['all', t('All ranks')], ...fitOptions(t)]} />
-              <ListSelect id="scope-filter" label={t('Show')} value={filters.scope} onValueChange={scope => patchFilters({ scope })}
-                options={translatedOptions([['active', 'Active'], ['archived', 'Archived'], ['all', 'All openings']])} />
+              <FilterMenu id="stage-filter" label={t('Process stage')} value={filters.stage} onValueChange={stage => patchFilters({ stage })}
+                groups={stageOptions} placeholder={t('All stages')} selectedLabel={t('{count} selected').replace('{count}', filters.stage.length)} />
+              <ListSelect id="fit-filter" label={t('Minimum match rank')} value={filters.fit} onValueChange={fit => patchFilters({ fit })}
+                options={[['unranked', t('All ranks')], ...fitOptions(t).filter(([key]) => key !== 'unranked')]} />
+              <FilterMenu id="scope-filter" label={t('Show')} value={filters.scope} onValueChange={scope => patchFilters({ scope })}
+                groups={[{ id: 'scope', options: translatedOptions([['active', 'Active'], ['archived', 'Archived']]) }]}
+                placeholder={t('All openings')} />
               <ListSelect id="sort-order" label={t('Sort by')} value={filters.sort} onValueChange={sort => patchFilters({ sort })}
                 options={translatedOptions(sortOptions)} />
             </div>
-            {Object.keys(initialFilters).some(key => key !== 'sort' && filters[key] !== initialFilters[key]) &&
+            {hasFilters &&
               <Button variant="ghost" size="sm" className="mt-1 h-7 px-2 text-xs" onClick={() => setFilters({ ...initialFilters, sort: filters.sort })}>{t('Reset filters')}</Button>}
           </div>
           <div className="job-list">

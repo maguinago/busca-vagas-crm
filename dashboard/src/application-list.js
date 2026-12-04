@@ -1,5 +1,25 @@
 export const fitLevels = ['ideal', 'strong', 'stretch', 'backup', 'unranked']
 
+const appliedStatuses = ['submitted', 'action_required', 'interview', 'offer', 'rejected', 'withdrawn', 'closed']
+
+export const stageGroups = [
+  { id: 'not-applied', label: 'Not applied', statuses: ['shortlisted', 'prepared', 'attempted', 'action_required', 'withdrawn', 'closed'] },
+  { id: 'applied', label: 'Applied', statuses: appliedStatuses },
+]
+
+const sentStatuses = new Set(['submitted', 'interview', 'offer', 'rejected'])
+const sentEvents = new Set(['receipt', 'interview', 'offer', 'rejection'])
+
+export function hasBeenSubmitted(job) {
+  return Boolean(job.submitted_at) || sentStatuses.has(job.status) ||
+    (job.events || []).some(event => sentEvents.has(event.event_type))
+}
+
+export function applicationStage(job) {
+  if (!hasBeenSubmitted(job)) return 'not-applied:' + job.status
+  return 'applied:' + (appliedStatuses.includes(job.status) ? job.status : 'submitted')
+}
+
 export function matchFit(job) {
   return fitLevels.includes(job.fit) ? job.fit : job.starred ? 'ideal' : 'unranked'
 }
@@ -20,10 +40,10 @@ export function latestActivity(job) {
 export function visibleApplications(jobs, { stage, fit, scope, sort, query }, stages, language) {
   const search = normalize(query.trim())
   const matches = jobs.filter(job => {
-    if (scope !== 'all' && Boolean(job.archived) !== (scope === 'archived')) return false
-    if (stage === 'needs-action' && !['action_required', 'interview'].includes(job.status)) return false
-    if (!['all', 'needs-action'].includes(stage) && job.status !== stage) return false
-    return (fit === 'all' || matchFit(job) === fit) && normalize(job.organization + ' ' + job.role).includes(search)
+    if (scope.length && !scope.includes(job.archived ? 'archived' : 'active')) return false
+    if (stage.length && !stage.includes(applicationStage(job))) return false
+    return (!fit || fitLevels.indexOf(matchFit(job)) <= fitLevels.indexOf(fit)) &&
+      normalize(job.organization + ' ' + job.role).includes(search)
   })
   const alphabetical = (a, b) => a.organization.localeCompare(b.organization, language) ||
     a.role.localeCompare(b.role, language) || a.id.localeCompare(b.id)

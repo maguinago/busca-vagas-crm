@@ -1,4 +1,4 @@
-import { matchFit } from './application-list'
+import { hasBeenSubmitted, matchFit } from './application-list'
 import records from './portfolio-records.json'
 
 const storageKey = 'job-search-portfolio-v1'
@@ -18,7 +18,6 @@ const documentTracks = {
   'Technical Implementation Associate': 'implementation',
   'Integration Engineer': 'implementation',
 }
-const sentStatuses = new Set(['submitted', 'action_required', 'interview', 'offer', 'rejected', 'withdrawn'])
 const demoFits = {
   'demo-pinegate': 'ideal',
   'demo-cedarbridge': 'strong',
@@ -53,7 +52,7 @@ async function loadRecords() {
       ? (edits.starred ? 'ideal' : 'unranked')
       : demoFits[record.id] || matchFit(record))
     const job = { ...record, ...edits, fit, starred: fit === 'ideal' }
-    const sent = Boolean(job.submitted_at) || sentStatuses.has(job.status)
+    const sent = hasBeenSubmitted(job)
     const files = sent && !record.files.resume
       ? { ...record.files, resume: { name: 'CV.pdf', label: 'CV', usage: 'Attached' } }
       : record.files
