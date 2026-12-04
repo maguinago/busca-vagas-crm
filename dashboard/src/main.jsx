@@ -170,7 +170,7 @@ function Documents({ job, onPreview }) {
           <span className="min-w-0 flex-1"><span className="document-title">{t(doc.label)}</span>
             <span className="document-meta">{doc.usage && t(doc.usage) + ' · '}{doc.name.split('.').pop().toUpperCase()}</span>
           </span>
-          {(doc.review?.general || doc.review?.comments.length > 0) && <MessageSquare size={16}
+          {(doc.review?.general || doc.review?.comments.some(note => !note.archivedAt)) && <MessageSquare size={16}
             className="shrink-0 text-muted-foreground" aria-label={t('Has review notes')} />}
           {doc.ats && <Badge variant="outline" className="shrink-0"
             title={`VeriWorkly ATS Engine · ${t('Parsing')} ${doc.ats.parsing}/100`}>ATS {doc.ats.readiness}/100</Badge>}

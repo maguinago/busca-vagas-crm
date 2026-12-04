@@ -189,6 +189,33 @@ p.event-action { margin-top: .25rem; color: #795219; font-weight: 620; }
 .native-select:focus-visible, button:focus-visible { outline: 2px solid #748ef1; outline-offset: 2px; }
 .preview-frame { width: 100%; height: min(70dvh, 740px); border: 1px solid var(--border); border-radius: 6px; background: white; }
 .preview-text { width: 100%; max-height: min(70dvh, 740px); overflow: auto; padding: 1rem; border: 1px solid var(--border); border-radius: 6px; background: var(--background); color: var(--foreground); white-space: pre-wrap; overflow-wrap: anywhere; }
+.review-pdf-text {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  line-height: 1;
+  text-align: start;
+  text-size-adjust: none;
+  transform-origin: 0 0;
+  --scale-round-x: 1px;
+  --scale-round-y: 1px;
+  --min-font-size: 1;
+}
+.review-pdf-text:is([data-main-rotation="90"], [data-main-rotation="270"]) {
+  transform: rotate(var(--page-rotation)) translate(var(--page-translate));
+}
+.review-pdf-text[data-main-rotation="90"] { --page-rotation: 90deg; --page-translate: 0, -100%; }
+.review-pdf-text[data-main-rotation="180"] { transform: rotate(180deg) translate(-100%, -100%); }
+.review-pdf-text[data-main-rotation="270"] { --page-rotation: 270deg; --page-translate: -100%, 0; }
+.review-pdf-text :is(span, br) { position: absolute; color: transparent; white-space: pre; cursor: text; user-select: text; transform-origin: 0 0; }
+.review-pdf-text > :not(.markedContent), .review-pdf-text .markedContent span:not(.markedContent) {
+  font-size: calc(var(--total-scale-factor) * var(--min-font-size) * var(--font-height, 0));
+  transform: rotate(var(--rotate, 0deg)) scaleX(var(--scale-x, 1)) scale(calc(1 / var(--min-font-size)));
+}
+.review-pdf-text .markedContent { display: contents; }
+.review-pdf-text ::selection { color: transparent; background: #618deb66; }
+::highlight(labuta-review-notes) { background: #e7ab3559; }
+::highlight(labuta-review-current) { background: #618deb66; }
 
 [data-theme="dark"] :is(.metric, .list-tools, .job-row) { background: var(--card); border-bottom-color: var(--border); }
 [data-theme="dark"] :is(.metric:hover, .job-row:hover, .document-row:hover) { background: var(--muted-surface); }

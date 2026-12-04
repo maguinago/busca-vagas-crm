@@ -82,19 +82,29 @@ function validAts(ats) {
 
 function documentReview(input) {
   if (typeof input?.general !== 'string' || input.general.length > 6000 ||
-      !Array.isArray(input.comments) || input.comments.length > 24) {
+      !Array.isArray(input.comments) || input.comments.length > 100) {
     throw new CloudError(400, 'Invalid document review.');
   }
   const ids = new Set();
   const comments = input.comments.map(comment => {
+    const { start, end, line, archivedAt } = comment || {};
+    const positioned = start != null || end != null || line != null;
     if (typeof comment?.id !== 'string' || !/^[\w-]{1,64}$/.test(comment.id) || ids.has(comment.id) ||
         typeof comment.anchor !== 'string' || !comment.anchor.trim() || comment.anchor.length > 500 ||
         typeof comment.text !== 'string' || !comment.text.trim() || comment.text.length > 1200 ||
-        (comment.page != null && (!Number.isInteger(comment.page) || comment.page < 1 || comment.page > 1000))) {
+        (comment.page != null && (!Number.isInteger(comment.page) || comment.page < 1 || comment.page > 1000)) ||
+        (positioned && (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end <= start || end > 1_000_000 ||
+          (line != null && (!Number.isInteger(line) || line < 0 || line > 10_000)))) ||
+        (archivedAt != null && (typeof archivedAt !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(archivedAt) ||
+          !Number.isFinite(Date.parse(archivedAt))))) {
       throw new CloudError(400, 'Invalid document review.');
     }
     ids.add(comment.id);
-    return { id: comment.id, anchor: comment.anchor.trim(), text: comment.text.trim(), page: comment.page ?? null };
+    return {
+      id: comment.id, anchor: comment.anchor.trim(), text: comment.text.trim(), page: comment.page ?? null,
+      ...(positioned ? { start, end, line: line ?? null } : {}),
+      ...(archivedAt ? { archivedAt } : {}),
+    };
   });
   return { version: randomUUID(), general: input.general.trim(), comments };
 }
