@@ -141,6 +141,8 @@ export function DocumentReview({ file, onSave }) {
   const sorted = [...review.comments].sort(byPassage)
   const active = sorted.filter(item => !item.archivedAt)
   const archived = sorted.filter(item => item.archivedAt)
+  const generalArchived = Boolean(review.generalArchivedAt)
+  const archiveCount = archived.length + Number(generalArchived)
   const atLimit = sorted.length >= 100
 
   const [onReady] = useState(() => () => setRendered(current => current + 1))
@@ -213,12 +215,12 @@ export function DocumentReview({ file, onSave }) {
     target?.scrollIntoView({ block: 'nearest' })
   }
 
-  async function save({ general = review.general, comments = review.comments }, closeEditor = false) {
+  async function save({ general = review.general, generalArchivedAt = review.generalArchivedAt, comments = review.comments }, closeEditor = false) {
     setSaving(true)
     setError('')
     setNotice('')
     try {
-      const saved = await onSave({ version: review.version, general, comments })
+      const saved = await onSave({ version: review.version, general, generalArchivedAt, comments })
       setReview(saved)
       if (closeEditor) { setEditor(null); setFocused(null) }
       setConfirmDelete(null)
@@ -308,22 +310,34 @@ export function DocumentReview({ file, onSave }) {
     </div>
     <section className="grid min-w-0 content-start gap-3" aria-labelledby="document-review-title">
       <h3 id="document-review-title" className="font-semibold">{t('Review notes')}</h3>
-      <div className="grid gap-2 border-b border-border pb-3">
+      {!generalArchived && <div className="grid gap-2 border-b border-border pb-3">
         <Button type="button" variant="outline" size="sm" className="justify-self-start" disabled={saving}
           onClick={() => openEditor({ general: true }, review.general)}>{t('General notes')}</Button>
-        {review.general && <p className="whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{review.general}</p>}
-      </div>
+        {review.general && <>
+          <p className="whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{review.general}</p>
+          <Button type="button" variant="ghost" size="sm" className="justify-self-start" disabled={saving}
+            onClick={() => save({ generalArchivedAt: new Date().toISOString() })}>{t('Archive note')}</Button>
+        </>}
+      </div>}
       {!editor && error && <p role="alert" className="text-sm text-destructive">{t(error)}</p>}
       {notice && <p role="status" className="text-sm text-muted-foreground">{t(notice)}</p>}
-      {!active.length && <p className="text-sm text-muted-foreground">{t('No open notes.')}</p>}
+      {!active.length && (!review.general || generalArchived) && <p className="text-sm text-muted-foreground">{t('No open notes.')}</p>}
       {atLimit && <p className="text-sm text-muted-foreground">{t('This document has reached the comment limit.')}</p>}
       {active.length > 0 && <ul aria-label={t('Open notes')} className="grid gap-2">{active.map(renderNote)}</ul>}
-      {archived.length > 0 && <>
+      {archiveCount > 0 && <>
         <Button type="button" variant="ghost" size="sm" className="justify-self-start"
           aria-expanded={showArchived} onClick={() => setShowArchived(current => !current)}>
-          <Archive size={14} /> {t('Archived notes')} ({archived.length})
+          <Archive size={14} /> {t('Archived notes')} ({archiveCount})
         </Button>
-        {showArchived && <ul aria-label={t('Archived notes')} className="grid gap-2">{archived.map(renderNote)}</ul>}
+        {showArchived && <ul aria-label={t('Archived notes')} className="grid gap-2">
+          {generalArchived && <li className="rounded-md border border-border p-3 text-sm [overflow-wrap:anywhere]">
+            <p className="font-medium">{t('General notes')}</p>
+            <p className="mt-1 whitespace-pre-wrap">{review.general}</p>
+            <Button type="button" variant="ghost" size="sm" className="mt-2" disabled={saving}
+              onClick={() => save({ generalArchivedAt: null })}>{t('Reopen note')}</Button>
+          </li>}
+          {archived.map(renderNote)}
+        </ul>}
       </>}
     </section>
   </div>

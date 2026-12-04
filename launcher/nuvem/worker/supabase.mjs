@@ -80,8 +80,14 @@ function validAts(ats) {
     Number.isFinite(score) && score >= 0 && score <= 100);
 }
 
+function validArchiveDate(value) {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value) &&
+    Number.isFinite(Date.parse(value));
+}
+
 function documentReview(input) {
   if (typeof input?.general !== 'string' || input.general.length > 6000 ||
+      (input.generalArchivedAt != null && (!input.general.trim() || !validArchiveDate(input.generalArchivedAt))) ||
       !Array.isArray(input.comments) || input.comments.length > 100) {
     throw new CloudError(400, 'Invalid document review.');
   }
@@ -95,8 +101,7 @@ function documentReview(input) {
         (comment.page != null && (!Number.isInteger(comment.page) || comment.page < 1 || comment.page > 1000)) ||
         (positioned && (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end <= start || end > 1_000_000 ||
           (line != null && (!Number.isInteger(line) || line < 0 || line > 10_000)))) ||
-        (archivedAt != null && (typeof archivedAt !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(archivedAt) ||
-          !Number.isFinite(Date.parse(archivedAt))))) {
+        (archivedAt != null && !validArchiveDate(archivedAt))) {
       throw new CloudError(400, 'Invalid document review.');
     }
     ids.add(comment.id);
@@ -106,7 +111,9 @@ function documentReview(input) {
       ...(archivedAt ? { archivedAt } : {}),
     };
   });
-  return { version: randomUUID(), general: input.general.trim(), comments };
+  return { version: randomUUID(), general: input.general.trim(), comments,
+    ...(input.generalArchivedAt ? { generalArchivedAt: input.generalArchivedAt } : {}),
+  };
 }
 
 function canonical(id, data) {
