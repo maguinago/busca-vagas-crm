@@ -3,7 +3,7 @@ export const fitLevels = ['ideal', 'strong', 'stretch', 'backup', 'unranked']
 const appliedStatuses = ['submitted', 'action_required', 'interview', 'offer', 'rejected', 'withdrawn', 'closed']
 
 export const stageGroups = [
-  { id: 'not-applied', label: 'Not applied', statuses: ['shortlisted', 'prepared', 'attempted', 'action_required', 'withdrawn', 'closed'] },
+  { id: 'not-applied', label: 'Application pending', statuses: ['shortlisted', 'prepared', 'attempted', 'action_required', 'withdrawn', 'closed'] },
   { id: 'applied', label: 'Applied', statuses: appliedStatuses },
 ]
 
@@ -18,6 +18,11 @@ export function hasBeenSubmitted(job) {
 export function applicationStage(job) {
   if (!hasBeenSubmitted(job)) return 'not-applied:' + job.status
   return 'applied:' + (appliedStatuses.includes(job.status) ? job.status : 'submitted')
+}
+
+export const actionStageLabels = {
+  'not-applied:action_required': 'Incomplete',
+  'applied:action_required': 'Your turn',
 }
 
 export function matchFit(job) {

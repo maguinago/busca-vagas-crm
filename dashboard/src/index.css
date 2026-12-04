@@ -82,7 +82,7 @@
 .page-title { margin-bottom: 1.35rem; }
 .page-title h1 { font-size: clamp(1.95rem, 4vw, 2.65rem); line-height: 1.12; font-weight: 740; letter-spacing: -.05em; }
 .page-title p { margin-top: .43rem; color: #59677d; }
-.stats-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .85rem; margin-bottom: 1.4rem; }
+.stats-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: .85rem; margin-bottom: 1.4rem; }
 .metric {
   display: flex; align-items: center; gap: .85rem; padding: .8rem 1rem; text-align: left;
   border: 1px solid var(--border); border-radius: 11px; background: white;

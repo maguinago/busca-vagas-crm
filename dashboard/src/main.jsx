@@ -13,7 +13,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { FilterMenu } from '@/components/ui/filter-menu'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
-import { applicationStage, fitLevels, latestActivity, matchFit, stageGroups, visibleApplications } from './application-list'
+import { actionStageLabels, applicationStage, fitLevels, latestActivity, matchFit, stageGroups, visibleApplications } from './application-list'
 import { Label } from '@/components/ui/label'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
@@ -46,7 +46,6 @@ const eventTypes = {
   note: 'Note',
 }
 const closed = new Set(['rejected', 'withdrawn', 'closed'])
-const actionStages = stageGroups.map(({ id }) => id + ':action_required')
 const fits = {
   ideal: ['Ideal', Star, 'amber'],
   strong: ['Strong fit', Plus, 'green'],
@@ -99,10 +98,10 @@ function CompanyMark({ job, large = false }) {
   return <span aria-hidden="true" className={cn('company-mark', color, large && 'company-mark-lg')}>{letters.toUpperCase()}</span>
 }
 
-function StatusBadge({ status }) {
+function StatusBadge({ job }) {
   const { t } = useContext(LocaleContext)
-  const [label, color] = stages[status]
-  return <Badge className={cn('status-badge', 'status-' + color)}><i aria-hidden="true" />{t(label)}</Badge>
+  const [label, color] = stages[job.status]
+  return <Badge className={cn('status-badge', 'status-' + color)}><i aria-hidden="true" />{t(actionStageLabels[applicationStage(job)] || label)}</Badge>
 }
 
 function FitBadge({ job }) {
@@ -147,7 +146,9 @@ function Stats({ jobs, onFilter }) {
   const items = [
     ['Openings tracked', active.length, BriefcaseBusiness, [], ['active']],
     ['Awaiting reply', active.filter(job => applicationStage(job) === 'applied:submitted').length, Clock3, ['applied:submitted'], ['active']],
-    ['Action needed', active.filter(job => job.status === 'action_required').length, Inbox, actionStages, ['active']],
+    ...Object.entries(actionStageLabels).map(([stage, label]) => [
+      label, active.filter(job => applicationStage(job) === stage).length, Inbox, [stage], ['active'],
+    ]),
     ['Archived', jobs.length - active.length, Archive, [], ['archived']],
   ]
   return <section aria-label={t('Application totals')} className="stats-grid">
@@ -260,7 +261,7 @@ function Details({ job, onPreview, onEdit, onAdd, onArchive, onFit, saving, caro
       <div className="min-w-0 grow">
         <div className="company-label">{job.organization}</div>
         <h2>{job.role}</h2>
-        <div className="detail-meta"><StatusBadge status={job.status} />
+        <div className="detail-meta"><StatusBadge job={job} />
           <FitBadge job={job} />
           {job.archived && <Badge variant="outline">{t('Archived')}</Badge>}
           {job.submitted_at && <span><CalendarDays size={14} /> {calendarDate(job.submitted_at, language)}</span>}
@@ -333,10 +334,14 @@ function LegacyFields({ job, t }) {
 
 function FormModal({ modal, job, saving, error, onClose, onSave, caroline }) {
   const { t } = useContext(LocaleContext)
+  const [submissionDate, setSubmissionDate] = useState(() => (job?.submitted_at || '').slice(0, 10))
   if (!modal) return null
   const event = modal === 'event'
   const creating = modal === 'new'
   const statusOptions = caroline ? carolineStatuses : Object.keys(stages)
+  const actionLabel = actionStageLabels[applicationStage({
+    status: 'action_required', submitted_at: submissionDate, events: job?.events,
+  })]
   function submit(e) {
     e.preventDefault()
     onSave(Object.fromEntries(new FormData(e.currentTarget)), event)
@@ -354,13 +359,14 @@ function FormModal({ modal, job, saving, error, onClose, onSave, caroline }) {
           <div>
             <Label htmlFor="update-type">{t(event ? 'Update type' : 'Status')}</Label>
             <select id="update-type" name={event ? 'type' : 'status'} defaultValue={event ? 'update' : creating ? 'shortlisted' : job.status} className="native-select">
-              {(event ? Object.keys(eventTypes) : statusOptions).map(key => <option key={key} value={key}>{t(event ? eventTypes[key] : stages[key][0])}</option>)}
+              {(event ? Object.keys(eventTypes) : statusOptions).map(key => <option key={key} value={key}>{t(event ? eventTypes[key] : key === 'action_required' ? actionLabel : stages[key][0])}</option>)}
             </select>
           </div>
           {!caroline && <div>
             <Label htmlFor="update-date">{t(event ? 'Date' : 'Submission date')}</Label>
-            <Input id="update-date" name={event ? 'date' : 'submitted_at'} type="date"
-              defaultValue={event ? today() : (job.submitted_at || '').slice(0, 10)} required={event} />
+            {event ? <Input id="update-date" name="date" type="date" defaultValue={today()} required />
+              : <Input id="update-date" name="submitted_at" type="date" value={submissionDate}
+                onChange={event => setSubmissionDate(event.target.value)} />}
           </div>}
         </div>
         {event ? <>
@@ -437,7 +443,10 @@ function App() {
   const visible = useMemo(() => visibleApplications(jobs || [], filters, stages, language), [jobs, filters, language])
   const translatedOptions = entries => entries.map(([key, label]) => [key, t(label)])
   const stageOptions = stageGroups.map(({ id, label, statuses }) => ({
-    id, label: t(label), options: statuses.map(status => [id + ':' + status, t(stages[status][0])]),
+    id, label: t(label), options: statuses.map(status => {
+      const stage = id + ':' + status
+      return [stage, t(actionStageLabels[stage] || stages[status][0])]
+    }),
   }))
   const hasFilters = filters.stage.length > 0 || filters.fit !== initialFilters.fit ||
     filters.scope.join(',') !== initialFilters.scope.join(',') || Boolean(filters.query)
@@ -561,7 +570,7 @@ function App() {
                   if (window.matchMedia('(max-width: 800px)').matches) document.querySelector('.detail-card')?.scrollIntoView({ behavior: 'smooth' })
                 }}>
                 <CompanyMark job={item} />
-                <div className="job-text"><strong>{item.organization}</strong><span className="job-role">{item.role}</span><div className="flex flex-wrap items-center gap-1"><StatusBadge status={item.status} /><FitBadge job={item} />
+                <div className="job-text"><strong>{item.organization}</strong><span className="job-role">{item.role}</span><div className="flex flex-wrap items-center gap-1"><StatusBadge job={item} /><FitBadge job={item} />
                     {activityDate && <time className="whitespace-nowrap text-xs text-muted-foreground" dateTime={activityDate} title={t('Latest activity')}>{calendarDate(activityDate, language)}</time>}
                   </div></div>
                 <ChevronRight size={15} className="row-chevron" aria-hidden="true" />
