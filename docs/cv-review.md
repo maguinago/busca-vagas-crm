@@ -1,5 +1,7 @@
 # CV review
 
+For cover letters and additional-consideration fields, use the [cover letter and application statement review guide](cover-letter-review.md).
+
 Review the finished draft against the actual posting and the candidate’s confirmed evidence. In Codex, have a separate agent act as a skeptical recruiter. Give it the target posting, draft, relevant verified facts, and this guide. Ask for its highest-impact issues, suggested rewrites, and facts still needing confirmation. In a single-chat environment, complete the draft first, then perform the same critique as a separate pass in that chat. In both cases, the drafting agent checks the critique against the sources, applies justified edits, and verifies the final file.
 
 - Put the experience most relevant to this opening first. Make each bullet specific about the candidate's contribution, the project or technical method, and the verified outcome or purpose. Use an observed result or a defensible number where known. There is no need to force a number into every bullet. Distinguish individual work from team results, proposed work from shipped work, and current skills from confirmed years of experience.
