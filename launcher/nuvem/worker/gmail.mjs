@@ -27,6 +27,9 @@ const copy = {
     profile: 'Google authorized the connection, but Labuta could not read the mailbox profile. Check that the Gmail API is enabled in the OAuth project.',
     save: 'Google authorized the mailbox, but Labuta could not save the connection.',
     mailboxMode: 'Connected mailbox', readMode: 'Read only', writeMode: 'Read and write',
+    reconnect: 'Gmail is no longer authorized. Reconnect your mailbox to resume application email checks.',
+    reconnectRead: 'Reconnect with read-only access', reconnectWrite: 'Reconnect with read and write access',
+    unverified: 'Labuta could not verify your Gmail authorization. Refresh this page to try again.',
   },
   'pt-BR': {
     title: 'Configurações do Gmail', back: 'Voltar às candidaturas', unavailable: 'A autorização do Gmail está em configuração.',
@@ -43,6 +46,9 @@ const copy = {
     profile: 'O Google autorizou a conexão, mas o Labuta não conseguiu consultar a conta. Confira se a API do Gmail está ativa no projeto OAuth.',
     save: 'O Google autorizou a conta, mas o Labuta não conseguiu salvar a conexão.',
     mailboxMode: 'Conta conectada', readMode: 'Somente leitura', writeMode: 'Leitura e escrita',
+    reconnect: 'O Gmail não está mais autorizado. Reconecte sua conta para retomar a verificação de e-mails das candidaturas.',
+    reconnectRead: 'Reconectar com acesso somente para leitura', reconnectWrite: 'Reconectar com acesso para leitura e escrita',
+    unverified: 'O Labuta não conseguiu verificar a autorização do Gmail. Atualize esta página para tentar novamente.',
   },
 };
 
@@ -131,12 +137,14 @@ class GmailError extends Error {}
 async function requestJson(url, config, failure = 'failure') {
   const response = await fetch(url, { ...config, signal: AbortSignal.timeout(12_000) });
   if (!response.ok) {
-    if (failure === 'exchange') {
+    if (failure === 'exchange' || failure === 'refresh') {
       const rejected = await response.json().catch(() => ({}));
       if (['invalid_client', 'unauthorized_client', 'redirect_uri_mismatch'].includes(rejected.error)) {
         throw new GmailError('client');
       }
+      if (failure === 'refresh' && rejected.error === 'invalid_grant') throw new GmailError('reconnect');
     }
+    if (failure === 'verify' && response.status === 401) throw new GmailError('reconnect');
     throw new GmailError(failure);
   }
   return response.status === 204 ? null : response.json();
@@ -272,7 +280,24 @@ function configured(env) {
 
 async function mailboxToken(env, db, saved) {
   const refresh = await unseal(env, db.owner, saved.encrypted_refresh);
-  return (await tokens(env, { grant_type: 'refresh_token', refresh_token: refresh }, 'reconnect')).access_token;
+  return (await tokens(env, { grant_type: 'refresh_token', refresh_token: refresh }, 'refresh')).access_token;
+}
+
+async function verifyMailbox(token, mailbox) {
+  const profile = await gmail(token, '/profile', undefined, 'verify');
+  if (profile.emailAddress?.toLowerCase() !== mailbox) throw new GmailError('reconnect');
+  return profile.emailAddress;
+}
+
+async function connectionState(env, db, saved, mailbox) {
+  if (!saved) return 'disconnected';
+  if (!mailbox || saved.mailbox?.toLowerCase() !== mailbox) return 'reconnect';
+  try {
+    await verifyMailbox(await mailboxToken(env, db, saved), mailbox);
+    return 'connected';
+  } catch (error) {
+    return error instanceof GmailError && error.message === 'reconnect' ? 'reconnect' : 'unverified';
+  }
 }
 
 function plainMessage(message) {
@@ -367,11 +392,8 @@ export async function ownerGmail(request, env) {
     }
     const token = await mailboxToken(env, db, saved);
     if (action === 'status') {
-      const profile = await gmail(token, '/profile');
-      if (profile.emailAddress?.toLowerCase() !== saved.mailbox.toLowerCase()) {
-        return json({ error: 'Reconnect your personal Gmail in Labuta.' }, 409);
-      }
-      return json({ emailAddress: profile.emailAddress, accessMode: saved.access_mode });
+      const emailAddress = await verifyMailbox(token, saved.mailbox.toLowerCase());
+      return json({ emailAddress, accessMode: saved.access_mode });
     }
     if (action === 'search') {
       if (typeof input.query !== 'string' || !input.query.trim() || input.query.length > 3000 ||
@@ -498,8 +520,10 @@ export async function gmailPage(request, env, account, session) {
     } else if (request.method !== 'GET') return view(t.failure, 405);
     const action = data?.get('action');
     if (['read', 'write'].includes(action)) {
-      if (saved?.access_mode === action) return redirect(settings);
       if (action === 'read' && saved?.access_mode === 'write') return redirect(settings + '?issue=downgrade');
+      if (saved?.access_mode === action && await connectionState(env, db, saved, mailbox) !== 'reconnect') {
+        return redirect(settings);
+      }
       return begin(env, session, action, mailbox);
     }
     if (action === 'disconnect' && saved) {
@@ -514,13 +538,19 @@ export async function gmailPage(request, env, account, session) {
       return redirect(settings);
     }
     if (action) return view(t.failure, 400);
-    const state = saved
-      ? '<p>' + t.mailboxMode + ' · ' + escape(saved.mailbox) + ' · ' + (saved.access_mode === 'write' ? t.writeMode : t.readMode) + '</p>'
-      : '<p>' + t.disconnected + '</p>';
-    if (!saved) return view(alert + state + form('read', t.read) + form('write', t.write));
+    const state = await connectionState(env, db, saved, mailbox);
+    if (state === 'disconnected') return view(alert + '<p>' + t.disconnected + '</p>' + form('read', t.read) + form('write', t.write));
+    const disconnect = form('disconnect', t.disconnect);
+    if (state === 'unverified') return view(alert + `<p role="status">${t.unverified}</p>` + disconnect);
+    if (state === 'reconnect') {
+      const read = saved.access_mode === 'read' ? form('read', t.reconnectRead) : `<p>${t.downgrade}</p>`;
+      return view(alert + `<p role="status">${t.reconnect}</p>` + read + form('write', t.reconnectWrite) + disconnect);
+    }
+    const connected = '<p>' + t.mailboxMode + ' · ' + escape(saved.mailbox) + ' · ' +
+      (saved.access_mode === 'write' ? t.writeMode : t.readMode) + '</p>';
     const change = saved.access_mode === 'read' ? form('write', t.upgrade)
       : issue === 'downgrade' ? '' : `<p>${t.downgrade}</p>`;
-    return view(alert + state + change + form('disconnect', t.disconnect));
+    return view(alert + connected + change + disconnect);
   } catch (error) {
     const reason = error instanceof GmailError && Object.hasOwn(t, error.message) ? error.message : 'failure';
     if (url.pathname === callback) return redirect(settings + '?issue=' + reason, stateCookie('', 0));
