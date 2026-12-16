@@ -314,7 +314,24 @@ function plainMessage(message) {
 }
 
 const ownerMessageId = /^[a-z0-9]{1,80}$/i;
+const maxAttachmentBytes = 25 * 1024 * 1024;
 const outcomeNames = { negative: 'Negative', advance: 'Advance', attention: 'Attention' };
+
+function* attachmentParts(part) {
+  if (!part) return;
+  const disposition = part.headers?.find(header => header.name.toLowerCase() === 'content-disposition')?.value;
+  const contentId = part.headers?.find(header => header.name.toLowerCase() === 'content-id')?.value;
+  const inline = /^\s*inline\b/i.test(disposition || '') || Boolean(contentId);
+  if (part.body && (part.filename || /^\s*attachment\b/i.test(disposition || '') ||
+      (inline && !/^(?:text|multipart)\//i.test(part.mimeType || '')))) {
+    yield {
+      body: part.body,
+      metadata: { partId: part.partId ?? '', filename: part.filename || '', mimeType: part.mimeType || 'application/octet-stream',
+        size: part.body.size ?? null, inline },
+    };
+  }
+  for (const child of part.parts || []) yield* attachmentParts(child);
+}
 
 async function applyOwnerLabels(token, entries, labelsOnly) {
   const categories = ['label', 'receipt', ...Object.keys(outcomeNames)];
@@ -381,7 +398,13 @@ export async function ownerGmail(request, env) {
     if (raw.length > 48000) throw new SyntaxError();
     const input = JSON.parse(raw);
     const action = input?.action;
-    if (!['status', 'search', 'read', 'labels', 'draft'].includes(action)) throw new SyntaxError();
+    if (!['status', 'search', 'read', 'attachments', 'attachment', 'labels', 'draft'].includes(action)) throw new SyntaxError();
+    const attachmentAction = action === 'attachments' || action === 'attachment';
+    if (attachmentAction && (typeof input.id !== 'string' || !ownerMessageId.test(input.id) ||
+        (action === 'attachment' && (typeof input.partId !== 'string' || input.partId.length > 128 ||
+          /[\x00-\x1f\x7f]/.test(input.partId))))) {
+      return json({ error: 'Invalid Gmail message ID or attachment part ID.' }, 400);
+    }
     const db = await client(env, 'owner');
     const saved = await connection(db);
     if (!saved || !env.CRM_OWNER_EMAIL || saved.mailbox?.toLowerCase() !== env.CRM_OWNER_EMAIL.toLowerCase()) {
@@ -412,6 +435,25 @@ export async function ownerGmail(request, env) {
     if (action === 'read') {
       if (typeof input.id !== 'string' || !ownerMessageId.test(input.id)) throw new SyntaxError();
       return json(await gmail(token, '/messages/' + input.id + '?format=full&fields=id,threadId,internalDate,snippet,payload'));
+    }
+    if (attachmentAction) {
+      await verifyMailbox(token, saved.mailbox.toLowerCase());
+      const messagePath = '/messages/' + input.id;
+      const message = await gmail(token, messagePath + '?format=full&fields=payload');
+      const parts = [...attachmentParts(message.payload)];
+      if (action === 'attachments') return json({ attachments: parts.map(({ metadata }) => metadata) });
+      const part = parts.find(({ metadata }) => metadata.partId === input.partId);
+      if (!part) return json({ error: 'Attachment part not found in this message.' }, 404);
+      if (part.metadata.size > maxAttachmentBytes) return json({ error: 'Attachment exceeds 25 MiB.' }, 413);
+      const body = part.body.attachmentId
+        ? await gmail(token, messagePath + '/attachments/' + encodeURIComponent(part.body.attachmentId))
+        : part.body;
+      const data = body.data ?? (body.size === 0 ? '' : null);
+      if (typeof data !== 'string' || (!data && body.size !== 0)) throw new GmailError('failure');
+      if (body.size > maxAttachmentBytes || data.length > 4 * Math.ceil(maxAttachmentBytes / 3)) {
+        return json({ error: 'Attachment exceeds 25 MiB.' }, 413);
+      }
+      return json({ ...part.metadata, size: body.size ?? part.metadata.size, data });
     }
     if (action === 'labels') return json(await applyOwnerLabels(token, input.entries, input.labelsOnly === true));
     const fields = input.fields;
