@@ -255,22 +255,86 @@ export async function labelGmailEvent(env, account, event) {
   await labelLinkedMessages(token, saved.access_mode, [{ id, labelIds: metadata.labelIds || [] }]);
 }
 
-function prepareDraft(data, replyToId) {
+const draftAddress = /^[\w.!#$%&'*+/=?^\x60{|}~-]+@[A-Z0-9.-]+\.[A-Z]{2,}$/i;
+const messageIdentifier = /^<[^<>\s\x00-\x1f\x7f]+>$/;
+
+function prepareDraft(data, replyToId, reply = null) {
   const to = data.get('to')?.trim();
   const subject = data.get('subject')?.trim();
   const body = data.get('body');
-  if (!/^[\w.!#$%&'*+/=?^\x60{|}~-]+@[A-Z0-9.-]+\.[A-Z]{2,}$/i.test(to || '') ||
-      !subject || subject.length > 150 || /[\r\n]/.test(subject) || !body || body.length > 12000) throw new GmailError('failure');
+  if ((!reply && !draftAddress.test(to || '')) || (!reply && !subject) ||
+      subject.length > (reply ? 980 : 150) || /[\x00-\x1f\x7f]/.test(subject) || !body || body.length > 12000) {
+    throw new GmailError('failure');
+  }
   const encodedSubject = Array.from(subject).reduce((parts, character) => {
     if (!parts.length || Buffer.byteLength(parts.at(-1) + character) > 42) parts.push('');
     parts[parts.length - 1] += character;
     return parts;
   }, []).map(part => '=?UTF-8?B?' + Buffer.from(part).toString('base64') + '?=').join('\r\n ');
-  const threadHeaders = replyToId ? ['In-Reply-To: ' + replyToId, 'References: ' + replyToId] : [];
-  const message = [`To: ${to}`, 'Subject: ' + encodedSubject, ...threadHeaders, 'MIME-Version: 1.0',
+  const threadHeaders = replyToId ? ['In-Reply-To: ' + replyToId, 'References: ' + (reply?.references || [replyToId]).join('\r\n ')] : [];
+  const recipients = reply ? ['To: ' + reply.to.join(',\r\n '), ...(reply.cc.length ? ['Cc: ' + reply.cc.join(',\r\n ')] : [])] : [`To: ${to}`];
+  const message = [...recipients, 'Subject: ' + encodedSubject, ...threadHeaders, 'MIME-Version: 1.0',
     'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', '',
     Buffer.from(body.replace(/\r?\n/g, '\r\n')).toString('base64').match(/.{1,76}/g).join('\r\n')].join('\r\n');
   return Buffer.from(message).toString('base64url');
+}
+
+const replyHeaderNames = ['From', 'Reply-To', 'To', 'Cc', 'Subject', 'Message-ID', 'References', 'In-Reply-To'];
+
+function metadataQuery(names, fields) {
+  return new URLSearchParams([['format', 'metadata'], ['fields', fields],
+    ...names.map(name => ['metadataHeaders', name])]);
+}
+
+function mailboxKey(address) {
+  const [local, domain] = address.toLowerCase().split('@');
+  return ['gmail.com', 'googlemail.com'].includes(domain)
+    ? local.split('+')[0].replaceAll('.', '') + '@gmail.com'
+    : address.toLowerCase();
+}
+
+function parseReplyAddresses(value = '') {
+  if (!value.trim()) return [];
+  // Support ordinary addr-spec and name-addr lists. Reject unsupported syntax before drafting.
+  const entries = value.match(/(?:[^,"<>]+|"(?:\\.|[^"\\])*"|<[^<>]*>)+|,/g) || [];
+  if (entries.join('') !== value || entries.some((entry, index) => (entry === ',') !== (index % 2 === 1)) ||
+      entries.at(-1) === ',') throw new GmailError('reply-headers');
+  return entries.filter((_, index) => index % 2 === 0).map(entry => {
+    const address = (/^\s*(?:[^"<>()\r\n]|"(?:\\.|[^"\\])*")*<([^<>]+)>\s*$/.exec(entry)?.[1] ?? entry).trim();
+    if (address.length > 254 || !draftAddress.test(address)) throw new GmailError('reply-headers');
+    return address;
+  });
+}
+
+function replyDetails(original, mailbox, replyAll) {
+  const headers = Object.fromEntries((original.payload?.headers || []).map(({ name, value }) =>
+    [name.toLowerCase(), value.replace(/\r\n[ \t]+/g, ' ')]));
+  const parent = headers['message-id']?.trim();
+  const subject = headers.subject ?? '';
+  if (!parent || parent.length > 900 || !messageIdentifier.test(parent) ||
+      subject.length > 980 || /[\x00-\x1f\x7f]/.test(subject)) throw new GmailError('reply-headers');
+  const from = parseReplyAddresses(headers.from);
+  const self = mailboxKey(mailbox);
+  const seen = new Set([self]);
+  const ownMessage = original.labelIds?.includes('SENT') || from.some(address => mailboxKey(address) === self);
+  if (ownMessage) for (const address of from) seen.add(mailboxKey(address));
+  const unique = addresses => addresses.filter(address => {
+    const key = mailboxKey(address);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  const to = unique(parseReplyAddresses(ownMessage ? headers.to : headers['reply-to'] || headers.from));
+  const cc = replyAll ? unique([
+    ...(!ownMessage ? parseReplyAddresses(headers.to) : []), ...parseReplyAddresses(headers.cc),
+  ]) : [];
+  if (!to.length && cc.length) to.push(cc.shift());
+  if (!to.length || to.length + cc.length > 100) throw new GmailError('reply-headers');
+  const chain = (headers.references || headers['in-reply-to'] || '').split(/\s+/)
+    .filter(id => id.length <= 900 && messageIdentifier.test(id) && id !== parent);
+  const references = [...new Set(chain), parent];
+  if (references.join(' ').length > 12000) throw new GmailError('reply-headers');
+  return { to, cc, subject, parent, references };
 }
 
 function configured(env) {
@@ -398,7 +462,15 @@ export async function ownerGmail(request, env) {
     if (raw.length > 48000) throw new SyntaxError();
     const input = JSON.parse(raw);
     const action = input?.action;
-    if (!['status', 'search', 'read', 'attachments', 'attachment', 'labels', 'draft'].includes(action)) throw new SyntaxError();
+    if (!['status', 'search', 'read', 'thread', 'attachments', 'attachment', 'labels', 'draft',
+      'reply-preview', 'reply-draft'].includes(action)) throw new SyntaxError();
+    const replyAction = action === 'reply-preview' || action === 'reply-draft';
+    const validId = id => typeof id === 'string' && ownerMessageId.test(id);
+    if ((action === 'thread' || replyAction) && (!validId(input.threadId) ||
+        (replyAction && (!validId(input.messageId) || typeof input.replyAll !== 'boolean')) ||
+        (action === 'reply-draft' && (typeof input.body !== 'string' || !input.body.trim() || input.body.length > 12000)))) {
+      return json({ error: 'Invalid Gmail thread or reply request.' }, 400);
+    }
     const attachmentAction = action === 'attachments' || action === 'attachment';
     if (attachmentAction && (typeof input.id !== 'string' || !ownerMessageId.test(input.id) ||
         (action === 'attachment' && (typeof input.partId !== 'string' || input.partId.length > 128 ||
@@ -410,13 +482,16 @@ export async function ownerGmail(request, env) {
     if (!saved || !env.CRM_OWNER_EMAIL || saved.mailbox?.toLowerCase() !== env.CRM_OWNER_EMAIL.toLowerCase()) {
       return json({ error: 'Reconnect your personal Gmail in Labuta.' }, 409);
     }
-    if ((action === 'labels' || action === 'draft') && saved.access_mode !== 'write') {
+    if (['labels', 'draft', 'reply-draft'].includes(action) && saved.access_mode !== 'write') {
       return json({ error: 'Enable Gmail write access in Labuta.' }, 403);
     }
     const token = await mailboxToken(env, db, saved);
     if (action === 'status') {
       const emailAddress = await verifyMailbox(token, saved.mailbox.toLowerCase());
-      return json({ emailAddress, accessMode: saved.access_mode });
+      return json({ emailAddress, accessMode: saved.access_mode, capabilities: {
+        thread: true, attachments: true, replyPreview: true,
+        replyDraft: saved.access_mode === 'write', send: false,
+      } });
     }
     if (action === 'search') {
       if (typeof input.query !== 'string' || !input.query.trim() || input.query.length > 3000 ||
@@ -435,6 +510,26 @@ export async function ownerGmail(request, env) {
     if (action === 'read') {
       if (typeof input.id !== 'string' || !ownerMessageId.test(input.id)) throw new SyntaxError();
       return json(await gmail(token, '/messages/' + input.id + '?format=full&fields=id,threadId,internalDate,snippet,payload'));
+    }
+    if (action === 'thread' || replyAction) {
+      const mailbox = saved.mailbox.toLowerCase();
+      await verifyMailbox(token, mailbox);
+      if (action === 'thread') {
+        const params = metadataQuery(['From', 'To', 'Cc', 'Subject'],
+          'id,messages(id,threadId,internalDate,labelIds,payload(headers))');
+        return json(await gmail(token, '/threads/' + input.threadId + '?' + params));
+      }
+      const params = metadataQuery(replyHeaderNames, 'id,threadId,labelIds,payload(headers)');
+      const original = await gmail(token, '/messages/' + input.messageId + '?' + params);
+      if (original.threadId !== input.threadId || original.labelIds?.some(label => ['DRAFT', 'TRASH'].includes(label))) {
+        return json({ error: 'Choose an existing, non-draft message in the specified thread.' }, 422);
+      }
+      const reply = replyDetails(original, mailbox, input.replyAll);
+      const preview = { threadId: original.threadId, messageId: original.id, to: reply.to, cc: reply.cc, subject: reply.subject };
+      if (action === 'reply-preview') return json(preview);
+      const raw = prepareDraft(new Map([['subject', reply.subject], ['body', input.body]]), reply.parent, reply);
+      const draft = await gmail(token, '/drafts', { message: { raw, threadId: original.threadId } });
+      return json({ draft_id: draft.id, ...preview }, 201);
     }
     if (attachmentAction) {
       await verifyMailbox(token, saved.mailbox.toLowerCase());
@@ -467,6 +562,9 @@ export async function ownerGmail(request, env) {
     if (error instanceof SyntaxError) return json({ error: 'Invalid Gmail request.' }, 400);
     if (error instanceof GmailError && error.message === 'reconnect') {
       return json({ error: 'Reconnect Gmail in Labuta.' }, 409);
+    }
+    if (error instanceof GmailError && error.message === 'reply-headers') {
+      return json({ error: 'The source message has missing or unsupported reply headers.' }, 422);
     }
     return json({ error: 'Gmail could not complete this request.' }, 502);
   }
