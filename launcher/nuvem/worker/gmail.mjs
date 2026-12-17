@@ -1,7 +1,7 @@
 import { createHmac, randomBytes, createHash, timingSafeEqual } from 'node:crypto';
 import { client } from './supabase.mjs';
 import { cookieValue, localeFor, pageTheme, pageThemeStyles } from './locale.mjs';
-import { readPlainDraft, namedDraftLinks, linkDraftBody } from './gmail-draft-links.mjs';
+import { readPlainDraft, namedDraftLinks, replacementDraftBody, linkDraftBody } from './gmail-draft-links.mjs';
 
 const oauth = 'https://oauth2.googleapis.com';
 const mailboxApi = 'https://gmail.googleapis.com/gmail/v1/users/me';
@@ -475,7 +475,9 @@ export async function ownerGmail(request, env) {
         (editLinks && (typeof input.revision !== 'string' || !/^[a-f0-9]{64}$/.test(input.revision))))) {
       throw new SyntaxError();
     }
-    const links = editLinks ? namedDraftLinks(input.links) : null;
+    const body = editLinks ? replacementDraftBody(input.body) : undefined;
+    const links = editLinks ? namedDraftLinks(input.links === undefined && body !== undefined ? [] : input.links,
+      body !== undefined) : [];
     if ((action === 'thread' || replyAction) && (!validId(input.threadId) ||
         (replyAction && (!validId(input.messageId) || typeof input.replyAll !== 'boolean')) ||
         (action === 'reply-draft' && (typeof input.body !== 'string' || !input.body.trim() || input.body.length > 12000)))) {
@@ -500,7 +502,8 @@ export async function ownerGmail(request, env) {
       const emailAddress = await verifyMailbox(token, saved.mailbox.toLowerCase());
       return json({ emailAddress, accessMode: saved.access_mode, capabilities: {
         thread: true, attachments: true, replyPreview: true,
-        replyDraft: saved.access_mode === 'write', draftLinkEdit: saved.access_mode === 'write', send: false,
+        replyDraft: saved.access_mode === 'write', draftLinkEdit: saved.access_mode === 'write',
+        draftBodyEdit: saved.access_mode === 'write', send: false,
       } });
     }
     if (draftLinkAction) {
@@ -516,7 +519,7 @@ export async function ownerGmail(request, env) {
       }
       const { preservedHeaders, ...preview } = snapshot;
       if (!editLinks) return json(preview);
-      const raw = linkDraftBody(snapshot, links);
+      const raw = linkDraftBody(snapshot, links, body);
       if (!raw) return json({ error: 'Each link must match a unique, non-overlapping span of draft text.' }, 422);
       const updated = await gmail(token, path, {
         id: input.draftId, message: { raw, threadId: input.threadId },
