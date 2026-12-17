@@ -1,6 +1,7 @@
 import { createHmac, randomBytes, createHash, timingSafeEqual } from 'node:crypto';
 import { client } from './supabase.mjs';
 import { cookieValue, localeFor, pageTheme, pageThemeStyles } from './locale.mjs';
+import { readPlainDraft, namedDraftLinks, linkDraftBody } from './gmail-draft-links.mjs';
 
 const oauth = 'https://oauth2.googleapis.com';
 const mailboxApi = 'https://gmail.googleapis.com/gmail/v1/users/me';
@@ -145,6 +146,7 @@ async function requestJson(url, config, failure = 'failure') {
       if (failure === 'refresh' && rejected.error === 'invalid_grant') throw new GmailError('reconnect');
     }
     if (failure === 'verify' && response.status === 401) throw new GmailError('reconnect');
+    if (failure === 'draft-operation' && response.status === 404) throw new GmailError('draft-missing');
     throw new GmailError(failure);
   }
   return response.status === 204 ? null : response.json();
@@ -156,12 +158,12 @@ function tokens(env, parameters, failure) {
   }) }, failure);
 }
 
-function gmail(token, path, body, failure) {
+function gmail(token, path, body, failure, method = 'POST') {
   const headers = { Authorization: 'Bearer ' + token };
   if (body === undefined) return requestJson(mailboxApi + path, { headers }, failure);
   return requestJson(mailboxApi + path, {
-    method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-  });
+    method, headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  }, failure);
 }
 
 async function connection(db) {
@@ -378,6 +380,7 @@ function plainMessage(message) {
 }
 
 const ownerMessageId = /^[a-z0-9]{1,80}$/i;
+const ownerDraftId = /^[a-z0-9_-]{1,128}$/i;
 const maxAttachmentBytes = 25 * 1024 * 1024;
 const outcomeNames = { negative: 'Negative', advance: 'Advance', attention: 'Attention' };
 
@@ -463,9 +466,16 @@ export async function ownerGmail(request, env) {
     const input = JSON.parse(raw);
     const action = input?.action;
     if (!['status', 'search', 'read', 'thread', 'attachments', 'attachment', 'labels', 'draft',
-      'reply-preview', 'reply-draft'].includes(action)) throw new SyntaxError();
+      'reply-preview', 'reply-draft', 'draft-link-preview', 'draft-link-edit'].includes(action)) throw new SyntaxError();
     const replyAction = action === 'reply-preview' || action === 'reply-draft';
+    const draftLinkAction = action === 'draft-link-preview' || action === 'draft-link-edit';
+    const editLinks = action === 'draft-link-edit';
     const validId = id => typeof id === 'string' && ownerMessageId.test(id);
+    if (draftLinkAction && (typeof input.draftId !== 'string' || !ownerDraftId.test(input.draftId) || !validId(input.threadId) ||
+        (editLinks && (typeof input.revision !== 'string' || !/^[a-f0-9]{64}$/.test(input.revision))))) {
+      throw new SyntaxError();
+    }
+    const links = editLinks ? namedDraftLinks(input.links) : null;
     if ((action === 'thread' || replyAction) && (!validId(input.threadId) ||
         (replyAction && (!validId(input.messageId) || typeof input.replyAll !== 'boolean')) ||
         (action === 'reply-draft' && (typeof input.body !== 'string' || !input.body.trim() || input.body.length > 12000)))) {
@@ -482,7 +492,7 @@ export async function ownerGmail(request, env) {
     if (!saved || !env.CRM_OWNER_EMAIL || saved.mailbox?.toLowerCase() !== env.CRM_OWNER_EMAIL.toLowerCase()) {
       return json({ error: 'Reconnect your personal Gmail in Labuta.' }, 409);
     }
-    if (['labels', 'draft', 'reply-draft'].includes(action) && saved.access_mode !== 'write') {
+    if ((['labels', 'draft', 'reply-draft'].includes(action) || draftLinkAction) && saved.access_mode !== 'write') {
       return json({ error: 'Enable Gmail write access in Labuta.' }, 403);
     }
     const token = await mailboxToken(env, db, saved);
@@ -490,8 +500,31 @@ export async function ownerGmail(request, env) {
       const emailAddress = await verifyMailbox(token, saved.mailbox.toLowerCase());
       return json({ emailAddress, accessMode: saved.access_mode, capabilities: {
         thread: true, attachments: true, replyPreview: true,
-        replyDraft: saved.access_mode === 'write', send: false,
+        replyDraft: saved.access_mode === 'write', draftLinkEdit: saved.access_mode === 'write', send: false,
       } });
+    }
+    if (draftLinkAction) {
+      await verifyMailbox(token, saved.mailbox.toLowerCase());
+      const path = '/drafts/' + input.draftId;
+      const current = await gmail(token, path + '?format=raw', undefined, 'draft-operation');
+      const snapshot = readPlainDraft(current, input.threadId);
+      if (editLinks && (snapshot?.revision !== input.revision || current?.id !== input.draftId)) {
+        return json({ error: 'The draft changed or moved. Read it again before editing.' }, 412);
+      }
+      if (!snapshot || current.id !== input.draftId) {
+        return json({ error: 'Choose a plain-text reply draft in the specified thread.' }, 422);
+      }
+      const { preservedHeaders, ...preview } = snapshot;
+      if (!editLinks) return json(preview);
+      const raw = linkDraftBody(snapshot, links);
+      if (!raw) return json({ error: 'Each link must match a unique, non-overlapping span of draft text.' }, 422);
+      const updated = await gmail(token, path, {
+        id: input.draftId, message: { raw, threadId: input.threadId },
+      }, 'draft-operation', 'PUT');
+      if (updated?.id !== input.draftId || updated.message?.threadId !== input.threadId) {
+        throw new GmailError('failure');
+      }
+      return json({ draftId: updated.id, threadId: updated.message.threadId, messageId: updated.message.id });
     }
     if (action === 'search') {
       if (typeof input.query !== 'string' || !input.query.trim() || input.query.length > 3000 ||
@@ -565,6 +598,9 @@ export async function ownerGmail(request, env) {
     }
     if (error instanceof GmailError && error.message === 'reply-headers') {
       return json({ error: 'The source message has missing or unsupported reply headers.' }, 422);
+    }
+    if (error instanceof GmailError && error.message === 'draft-missing') {
+      return json({ error: 'Draft no longer exists.' }, 404);
     }
     return json({ error: 'Gmail could not complete this request.' }, 502);
   }
